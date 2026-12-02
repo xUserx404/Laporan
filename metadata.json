@@ -1,0 +1,8 @@
+{
+  "name": "GDPS PLM Aircraft Cleaning Report Bot",
+  "description": "Otomatisasi format laporan harian Aircraft Cleaning (Start, Finish, Cleaning Report) untuk PT. GDPS Sta. PLM dengan sinkronisasi cloud real-time dan log otomatis Google Sheets.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

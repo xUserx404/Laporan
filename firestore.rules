@@ -1,0 +1,318 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 4.1: Default-deny catch-all safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Reusable hardened global primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDateId(id) {
+      return id is string && id.size() == 10 && id.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // Validation Blueprint: DailyReport
+    function isValidDailyReport(data, userId, reportId) {
+      return data.keys().hasAll([
+        'ownerId', 'dateStr', 'greeting', 'teamHeader', 'companyName',
+        'stationCode', 'status', 'sheetsSyncedAt', 'entryCount',
+        'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId', 'dateStr', 'greeting', 'teamHeader', 'companyName',
+        'stationCode', 'status', 'sheetsSyncedAt', 'entryCount',
+        'createdAt', 'updatedAt'
+      ])
+      && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId
+      && data.dateStr is string && isValidDateId(data.dateStr)
+      && data.greeting is string && data.greeting.size() >= 1 && data.greeting.size() <= 30
+      && data.greeting in ['Selamat Pagi', 'Selamat Siang', 'Selamat Sore', 'Selamat Malam']
+      && data.teamHeader is string && data.teamHeader.size() >= 1 && data.teamHeader.size() <= 100
+      && data.companyName is string && data.companyName.size() >= 1 && data.companyName.size() <= 60
+      && data.stationCode is string && data.stationCode.size() >= 1 && data.stationCode.size() <= 40
+      && data.status is string && data.status in ['draft', 'ready', 'archived']
+      && data.sheetsSyncedAt is string && data.sheetsSyncedAt.size() <= 40
+      && data.entryCount is int && data.entryCount >= 0 && data.entryCount <= 500
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: AircraftEntry
+    function isValidAircraftEntry(data, userId, reportId) {
+      return data.keys().hasAll([
+        'ownerId', 'reportId', 'sortOrder', 'airline', 'acReg', 'flight',
+        'parkingStand', 'job', 'vacuum', 'startTime', 'finishTime',
+        'status', 'recapStatus', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId', 'reportId', 'sortOrder', 'airline', 'acReg', 'flight',
+        'parkingStand', 'job', 'vacuum', 'startTime', 'finishTime',
+        'status', 'recapStatus', 'createdAt', 'updatedAt'
+      ])
+      && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId
+      && data.reportId is string && data.reportId == reportId && isValidId(data.reportId)
+      && data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 500
+      && data.airline is string && data.airline in ['Citilink', 'Garuda']
+      && data.acReg is string && data.acReg.size() <= 20
+      && data.flight is string && data.flight.size() <= 20
+      && data.parkingStand is string && data.parkingStand.size() <= 20
+      && data.job is string && data.job.size() >= 1 && data.job.size() <= 60
+      && data.vacuum is string && data.vacuum.size() >= 1 && data.vacuum.size() <= 60
+      && data.startTime is string && data.startTime.size() <= 10
+      && data.finishTime is string && data.finishTime.size() <= 10
+      && data.status is string && data.status in ['COMPLETED', 'IN PROGRESS', 'PENDING']
+      && data.recapStatus is string && data.recapStatus in ['Closed', 'Open']
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: UserSettings
+    function isValidUserSettings(data, userId) {
+      return data.keys().hasAll([
+        'ownerId', 'spreadsheetId', 'spreadsheetTitle', 'sheetName',
+        'autoSaveEnabled', 'autoSyncSheets', 'whatsappPhone',
+        'defaultGreeting', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId', 'spreadsheetId', 'spreadsheetTitle', 'sheetName',
+        'autoSaveEnabled', 'autoSyncSheets', 'whatsappPhone',
+        'defaultGreeting', 'createdAt', 'updatedAt'
+      ])
+      && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId
+      && data.spreadsheetId is string && data.spreadsheetId.size() <= 128
+      && data.spreadsheetTitle is string && data.spreadsheetTitle.size() <= 200
+      && data.sheetName is string && data.sheetName.size() <= 100
+      && data.autoSaveEnabled is bool
+      && data.autoSyncSheets is bool
+      && data.whatsappPhone is string && data.whatsappPhone.size() <= 30
+      && data.defaultGreeting is string
+      && data.defaultGreeting in ['Selamat Pagi', 'Selamat Siang', 'Selamat Sore', 'Selamat Malam']
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: CustomTemplates
+    function isValidCustomTemplates(data, userId) {
+      return data.keys().hasAll([
+        'ownerId', 'startTemplate', 'finishTemplate',
+        'cleaningHeaderTemplate', 'cleaningGroupTemplate',
+        'cleaningItemTemplate', 'cleaningFooterTemplate',
+        'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId', 'startTemplate', 'finishTemplate',
+        'cleaningHeaderTemplate', 'cleaningGroupTemplate',
+        'cleaningItemTemplate', 'cleaningFooterTemplate',
+        'createdAt', 'updatedAt'
+      ])
+      && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId
+      && data.startTemplate is string && data.startTemplate.size() >= 1 && data.startTemplate.size() <= 2500
+      && data.finishTemplate is string && data.finishTemplate.size() >= 1 && data.finishTemplate.size() <= 2500
+      && data.cleaningHeaderTemplate is string && data.cleaningHeaderTemplate.size() >= 1 && data.cleaningHeaderTemplate.size() <= 1000
+      && data.cleaningGroupTemplate is string && data.cleaningGroupTemplate.size() >= 1 && data.cleaningGroupTemplate.size() <= 1000
+      && data.cleaningItemTemplate is string && data.cleaningItemTemplate.size() >= 1 && data.cleaningItemTemplate.size() <= 1000
+      && data.cleaningFooterTemplate is string && data.cleaningFooterTemplate.size() >= 1 && data.cleaningFooterTemplate.size() <= 1000
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    // Master Gate helper supporting atomic batch creation of parent DailyReport + entries
+    function parentReportActiveAfter(userId, reportId) {
+      let reportPath = /databases/$(database)/documents/users/$(userId)/dailyReports/$(reportId);
+      return existsAfter(reportPath)
+        && getAfter(reportPath).data.ownerId == request.auth.uid
+        && getAfter(reportPath).data.status != 'archived';
+    }
+
+    function parentReportActive(userId, reportId) {
+      let reportPath = /databases/$(database)/documents/users/$(userId)/dailyReports/$(reportId);
+      return exists(reportPath)
+        && get(reportPath).data.ownerId == request.auth.uid
+        && get(reportPath).data.status != 'archived';
+    }
+
+    // Collection: /users/{userId}/dailyReports/{reportId}
+    match /users/{userId}/dailyReports/{reportId} {
+      allow get: if isOwner(userId) && isValidId(userId) && isValidId(reportId);
+      allow list: if isOwner(userId) && isValidId(userId) && existing().ownerId == request.auth.uid;
+
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidId(reportId)
+        && isValidDailyReport(incoming(), userId, reportId)
+        && incoming().status in ['draft', 'ready']
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidId(reportId)
+        && isValidDailyReport(incoming(), userId, reportId)
+        && existing().ownerId == request.auth.uid
+        && existing().status != 'archived'
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Edit report metadata / date / status / entryCount
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'dateStr', 'greeting', 'teamHeader', 'companyName', 'stationCode',
+            'status', 'entryCount', 'updatedAt'
+          ])
+          ||
+          // Action: Record Google Sheets sync timestamp
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'sheetsSyncedAt', 'status', 'updatedAt'
+          ])
+          ||
+          // Action: Archive (terminal lock)
+          (
+            incoming().status == 'archived'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isOwner(userId)
+        && isValidId(userId)
+        && isValidId(reportId)
+        && existing().ownerId == request.auth.uid
+        && existing().status != 'archived';
+
+      // Subcollection: /users/{userId}/dailyReports/{reportId}/entries/{entryId}
+      match /entries/{entryId} {
+        allow get: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(reportId)
+          && isValidId(entryId)
+          && exists(/databases/$(database)/documents/users/$(userId)/dailyReports/$(reportId));
+
+        allow list: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(reportId)
+          && existing().ownerId == request.auth.uid;
+
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(reportId)
+          && isValidId(entryId)
+          && isValidAircraftEntry(incoming(), userId, reportId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentReportActiveAfter(userId, reportId);
+
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(reportId)
+          && isValidId(entryId)
+          && isValidAircraftEntry(incoming(), userId, reportId)
+          && existing().ownerId == request.auth.uid
+          && incoming().ownerId == existing().ownerId
+          && incoming().reportId == existing().reportId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && parentReportActive(userId, reportId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'sortOrder', 'airline', 'acReg', 'flight', 'parkingStand',
+            'job', 'vacuum', 'startTime', 'finishTime', 'status',
+            'recapStatus', 'updatedAt'
+          ]);
+
+        allow delete: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(reportId)
+          && isValidId(entryId)
+          && existing().ownerId == request.auth.uid
+          && parentReportActive(userId, reportId);
+      }
+    }
+
+    // Collection: /users/{userId}/settings/{settingId}
+    match /users/{userId}/settings/{settingId} {
+      allow get: if isOwner(userId) && isValidId(userId) && settingId == 'preferences';
+      allow list: if false;
+
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && settingId == 'preferences'
+        && isValidUserSettings(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && settingId == 'preferences'
+        && isValidUserSettings(incoming(), userId)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'spreadsheetId', 'spreadsheetTitle', 'sheetName',
+          'autoSaveEnabled', 'autoSyncSheets', 'whatsappPhone',
+          'defaultGreeting', 'updatedAt'
+        ]);
+
+      allow delete: if isOwner(userId)
+        && isValidId(userId)
+        && settingId == 'preferences'
+        && existing().ownerId == request.auth.uid;
+    }
+
+    // Collection: /users/{userId}/templates/{templateId}
+    match /users/{userId}/templates/{templateId} {
+      allow get: if isOwner(userId) && isValidId(userId) && templateId == 'default';
+      allow list: if false;
+
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && templateId == 'default'
+        && isValidCustomTemplates(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && templateId == 'default'
+        && isValidCustomTemplates(incoming(), userId)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'startTemplate', 'finishTemplate',
+          'cleaningHeaderTemplate', 'cleaningGroupTemplate',
+          'cleaningItemTemplate', 'cleaningFooterTemplate',
+          'updatedAt'
+        ]);
+
+      allow delete: if isOwner(userId)
+        && isValidId(userId)
+        && templateId == 'default'
+        && existing().ownerId == request.auth.uid;
+    }
+  }
+}

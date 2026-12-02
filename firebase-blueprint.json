@@ -1,0 +1,340 @@
+{
+  "entities": {
+    "DailyReport": {
+      "title": "DailyReport",
+      "description": "Metadata for a single shift's daily Aircraft Cleaning report for PT. GDPS Sta. PLM.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the report owner."
+        },
+        "dateStr": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "description": "ISO date string YYYY-MM-DD for the daily report."
+        },
+        "greeting": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30,
+          "enum": ["Selamat Pagi", "Selamat Siang", "Selamat Sore", "Selamat Malam"],
+          "description": "Indonesian shift greeting prefix."
+        },
+        "teamHeader": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Recipient team string (e.g. Team TNL-7 & Team GMF CGK.)."
+        },
+        "companyName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Company signature line (e.g. PT. GDPS)."
+        },
+        "stationCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Station signature line (e.g. Sta. PLM)."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["draft", "ready", "archived"],
+          "description": "Lifecycle state of the daily report. 'archived' is terminal and immutable."
+        },
+        "sheetsSyncedAt": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "ISO timestamp of last Google Sheets sync, or empty string."
+        },
+        "entryCount": {
+          "type": "integer",
+          "description": "Cached count of aircraft entries in this shift."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the daily report was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest update."
+        }
+      },
+      "required": [
+        "ownerId",
+        "dateStr",
+        "greeting",
+        "teamHeader",
+        "companyName",
+        "stationCode",
+        "status",
+        "sheetsSyncedAt",
+        "entryCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AircraftEntry": {
+      "title": "AircraftEntry",
+      "description": "Individual aircraft cleaning task row within a daily shift report.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "reportId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Parent DailyReport document ID."
+        },
+        "sortOrder": {
+          "type": "integer",
+          "description": "Display order index within the shift (0 to 500)."
+        },
+        "airline": {
+          "type": "string",
+          "enum": ["Citilink", "Garuda"],
+          "description": "Airline type selected from dropdown."
+        },
+        "acReg": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "Aircraft registration code (e.g. PK-GUH, PK-GLR)."
+        },
+        "flight": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "Flight number (e.g. GA 112, QG 988)."
+        },
+        "parkingStand": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "Apron parking stand identifier (e.g. 9)."
+        },
+        "job": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Cleaning job category (Daily Interior Cleaning or Interior Cleaning)."
+        },
+        "vacuum": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Vacuuming method (e.g. Dry Vacuuming)."
+        },
+        "startTime": {
+          "type": "string",
+          "maxLength": 10,
+          "description": "Start time in HH:MM format (WIB)."
+        },
+        "finishTime": {
+          "type": "string",
+          "maxLength": 10,
+          "description": "Finish time in HH:MM format (WIB)."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["COMPLETED", "IN PROGRESS", "PENDING"],
+          "description": "Task execution status for Finish Report."
+        },
+        "recapStatus": {
+          "type": "string",
+          "enum": ["Closed", "Open"],
+          "description": "Recap status label for Cleaning Report."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when entry was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when entry was last updated."
+        }
+      },
+      "required": [
+        "ownerId",
+        "reportId",
+        "sortOrder",
+        "airline",
+        "acReg",
+        "flight",
+        "parkingStand",
+        "job",
+        "vacuum",
+        "startTime",
+        "finishTime",
+        "status",
+        "recapStatus",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserSettings": {
+      "title": "UserSettings",
+      "description": "User workspace preferences including Google Sheets destination and auto-save behavior.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the settings owner."
+        },
+        "spreadsheetId": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Connected Google Sheets spreadsheet ID."
+        },
+        "spreadsheetTitle": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Connected Google Sheets document title."
+        },
+        "sheetName": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Target tab name inside the spreadsheet."
+        },
+        "autoSaveEnabled": {
+          "type": "boolean",
+          "description": "Whether drafts auto-save to cloud."
+        },
+        "autoSyncSheets": {
+          "type": "boolean",
+          "description": "Whether finalizing a report prompts Google Sheets sync."
+        },
+        "whatsappPhone": {
+          "type": "string",
+          "maxLength": 30,
+          "description": "Optional default WhatsApp recipient phone number (international digits)."
+        },
+        "defaultGreeting": {
+          "type": "string",
+          "enum": ["Selamat Pagi", "Selamat Siang", "Selamat Sore", "Selamat Malam"],
+          "description": "Default greeting for new daily reports."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when settings were created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when settings were updated."
+        }
+      },
+      "required": [
+        "ownerId",
+        "spreadsheetId",
+        "spreadsheetTitle",
+        "sheetName",
+        "autoSaveEnabled",
+        "autoSyncSheets",
+        "whatsappPhone",
+        "defaultGreeting",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CustomTemplates": {
+      "title": "CustomTemplates",
+      "description": "User-customizable WhatsApp report templates for Start, Finish, and Cleaning Reports.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "startTemplate": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2500
+        },
+        "finishTemplate": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2500
+        },
+        "cleaningHeaderTemplate": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "cleaningGroupTemplate": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "cleaningItemTemplate": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "cleaningFooterTemplate": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "startTemplate",
+        "finishTemplate",
+        "cleaningHeaderTemplate",
+        "cleaningGroupTemplate",
+        "cleaningItemTemplate",
+        "cleaningFooterTemplate",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/dailyReports/{reportId}": {
+      "schema": { "$ref": "#/entities/DailyReport" },
+      "description": "User-scoped daily Aircraft Cleaning shift reports keyed by YYYY-MM-DD."
+    },
+    "/users/{userId}/dailyReports/{reportId}/entries/{entryId}": {
+      "schema": { "$ref": "#/entities/AircraftEntry" },
+      "description": "Dynamic aircraft cleaning rows belonging to a specific daily report."
+    },
+    "/users/{userId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/UserSettings" },
+      "description": "Private user configuration for Google Sheets logging and bot defaults."
+    },
+    "/users/{userId}/templates/{templateId}": {
+      "schema": { "$ref": "#/entities/CustomTemplates" },
+      "description": "User-editable report templates synced across devices."
+    }
+  }
+}
