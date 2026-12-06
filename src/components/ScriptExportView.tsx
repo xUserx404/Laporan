@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Check, Code2, Copy, Download } from 'lucide-react';
+import { Check, Code2, Copy, Download, Smartphone } from 'lucide-react';
 import { CustomTemplates, DailyReportMeta, UserSettings } from '../types';
 import {
   generateGoogleAppsScript,
@@ -12,22 +12,47 @@ interface ScriptExportViewProps {
   meta: DailyReportMeta;
 }
 
+const ANDROID_COMMANDS = `# 1. Cara Cepat (Otomatis via GitHub Actions — Tanpa Android Studio):
+#    Push proyek ini ke GitHub → buka tab "Actions" → klik "Build Android APK"
+#    → klik "Run workflow" → unduh artifact "gdps-plm-cleaning-bot-apk" (app-debug.apk)
+#    → install langsung di HP Android Anda.
+
+# 2. Cara Lokal (Di Komputer dengan Node.js 20+, Java 21, & Android Studio):
+npm install
+npm run android:init
+npm run android:sync
+
+# Langsung compile file .apk lewat terminal:
+npm run android:apk
+# Output APK: android/app/build/outputs/apk/debug/app-debug.apk
+
+# Atau buka di Android Studio (Build → Build APK(s) / Generate Signed APK):
+npm run android:open`;
+
 export const ScriptExportView: React.FC<ScriptExportViewProps> = ({
   templates,
   settings,
   meta,
 }) => {
-  const [lang, setLang] = useState<'gas' | 'python'>('gas');
+  const [lang, setLang] = useState<'gas' | 'python' | 'android'>('gas');
   const [copied, setCopied] = useState(false);
 
   const scriptCode = useMemo(() => {
     if (lang === 'gas') {
       return generateGoogleAppsScript(templates, settings, meta);
     }
-    return generatePythonScript(templates, settings, meta);
+    if (lang === 'python') {
+      return generatePythonScript(templates, settings, meta);
+    }
+    return ANDROID_COMMANDS;
   }, [lang, templates, settings, meta]);
 
-  const filename = lang === 'gas' ? 'Code.gs' : 'report_bot.py';
+  const filename =
+    lang === 'gas'
+      ? 'Code.gs'
+      : lang === 'python'
+        ? 'report_bot.py'
+        : 'android-apk-commands.sh';
 
   const handleCopy = async () => {
     try {
@@ -63,13 +88,21 @@ export const ScriptExportView: React.FC<ScriptExportViewProps> = ({
       <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A26] overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-start gap-3">
-            <Code2 className="h-5 w-5 text-sky-600 dark:text-sky-400 shrink-0 mt-0.5" />
+            {lang === 'android' ? (
+              <Smartphone className="h-5 w-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+            ) : (
+              <Code2 className="h-5 w-5 text-sky-600 dark:text-sky-400 shrink-0 mt-0.5" />
+            )}
             <div>
               <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                Backend Script Siap Pakai (Google Apps Script &amp; Python)
+                {lang === 'android'
+                  ? 'Build Aplikasi Android Native (.APK) via Capacitor'
+                  : 'Backend Script Siap Pakai (Google Apps Script & Python)'}
               </h2>
               <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                Kode otomatis menyesuaikan format template terbaru &amp; ID Spreadsheet Anda untuk validasi duplikat, generate 3 laporan, dan simpan ke Google Sheets.
+                {lang === 'android'
+                  ? 'Proyek sudah dikonfigurasi dengan Capacitor Android (id.co.gdps.plm.cleaningbot) & GitHub Actions auto-build APK (non-PWA).'
+                  : 'Kode otomatis menyesuaikan format template terbaru & ID Spreadsheet Anda untuk validasi duplikat, generate 3 laporan, dan simpan ke Google Sheets.'}
               </p>
             </div>
           </div>
@@ -83,12 +116,12 @@ export const ScriptExportView: React.FC<ScriptExportViewProps> = ({
               {copied ? (
                 <>
                   <Check className="h-3.5 w-3.5" />
-                  Script Tersalin
+                  Tersalin
                 </>
               ) : (
                 <>
                   <Copy className="h-3.5 w-3.5" />
-                  Salin {filename}
+                  Salin {lang === 'android' ? 'Perintah' : filename}
                 </>
               )}
             </button>
@@ -105,7 +138,7 @@ export const ScriptExportView: React.FC<ScriptExportViewProps> = ({
 
         {/* Language Toggle & Usage Steps */}
         <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0E1520] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-200/70 dark:bg-[#0B111A] border border-slate-200 dark:border-slate-800 w-fit">
+          <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-lg bg-slate-200/70 dark:bg-[#0B111A] border border-slate-200 dark:border-slate-800 w-fit">
             <button
               type="button"
               onClick={() => setLang('gas')}
@@ -128,17 +161,51 @@ export const ScriptExportView: React.FC<ScriptExportViewProps> = ({
             >
               Python (report_bot.py)
             </button>
+            <button
+              type="button"
+              onClick={() => setLang('android')}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                lang === 'android'
+                  ? 'bg-white dark:bg-[#1A2536] text-slate-900 dark:text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+              }`}
+            >
+              Android APK (Native)
+            </button>
           </div>
 
           <p className="text-xs text-slate-500 dark:text-slate-400">
             {lang === 'gas'
               ? 'Google Sheets → Extensions → Apps Script → Tempel ke Code.gs → Deploy Web App.'
-              : 'Install: pip install gspread google-auth · Jalankan: python report_bot.py'}
+              : lang === 'python'
+                ? 'Install: pip install gspread google-auth · Jalankan: python report_bot.py'
+                : 'Push ke GitHub → Actions → Build Android APK → Unduh app-debug.apk'}
           </p>
         </div>
 
         {/* Source Code Viewer */}
-        <div className="p-5">
+        <div className="p-5 space-y-4">
+          {lang === 'android' && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+              <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/5 p-3.5 space-y-1.5">
+                <p className="font-semibold text-emerald-700 dark:text-emerald-300">
+                  Opsi 1: Auto-Build APK via GitHub Actions (Paling Praktis)
+                </p>
+                <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                  Tidak perlu install Android Studio. Ekspor/push proyek ini ke GitHub, buka tab <strong>Actions</strong>, jalankan <strong>Build Android APK</strong>, lalu unduh file <strong>app-debug.apk</strong> langsung ke HP Android Anda.
+                </p>
+              </div>
+              <div className="rounded-lg border border-sky-500/25 bg-sky-500/5 p-3.5 space-y-1.5">
+                <p className="font-semibold text-sky-700 dark:text-sky-300">
+                  Opsi 2: Build Lokal di Android Studio
+                </p>
+                <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                  Unduh proyek ini ke PC, jalankan <code className="font-mono">npm install &amp;&amp; npm run android:apk</code> atau buka folder <code className="font-mono">android/</code> di Android Studio untuk build APK / Release Signed APK.
+                </p>
+              </div>
+            </div>
+          )}
+
           <pre className="w-full max-h-[580px] overflow-auto rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-950 text-slate-100 p-4 font-mono text-xs leading-relaxed select-all">
             {scriptCode}
           </pre>

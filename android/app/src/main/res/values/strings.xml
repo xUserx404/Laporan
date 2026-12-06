@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">GDPS PLM Cleaning Bot</string>
+    <string name="title_activity_main">GDPS PLM Cleaning Bot</string>
+    <string name="package_name">id.co.gdps.plm.cleaningbot</string>
+    <string name="custom_url_scheme">id.co.gdps.plm.cleaningbot</string>
+</resources>
