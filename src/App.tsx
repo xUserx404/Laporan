@@ -12,6 +12,7 @@ import {
   LogOut,
   Menu,
   Moon,
+  Pencil,
   Plane,
   Plus,
   RefreshCw,
@@ -19,6 +20,7 @@ import {
   Settings,
   SlidersHorizontal,
   Sun,
+  Trash2,
   X,
 } from 'lucide-react';
 import {
@@ -46,6 +48,7 @@ import {
 } from './lib/firebase';
 import {
   archiveReportInCloud,
+  deleteDailyReportFromCloud,
   recordSheetsSyncInCloud,
   saveCustomTemplatesToCloud,
   saveDailyReportToCloud,
@@ -67,6 +70,7 @@ import {
   createEntryId,
   createReportId,
   createSampleShiftEntries,
+  deleteLocalDrafts,
   listLocalDraftMetas,
   loadAllLocalDrafts,
   loadLocalDraft,
@@ -94,6 +98,7 @@ type PendingConfirm =
   | { kind: 'syncSheets' }
   | { kind: 'createSheet'; title: string }
   | { kind: 'archiveReport' }
+  | { kind: 'deleteReports'; reports: DailyReportMeta[] }
   | null;
 
 export default function App() {
@@ -151,12 +156,14 @@ export default function App() {
     text: string;
   } | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm>(null);
+  const [sidebarEditDrafts, setSidebarEditDrafts] = useState(false);
 
   // Refs to coordinate real-time snapshots without clobbering active typing
   const isDirtyRef = useRef(false);
   const deletedEntryIdsRef = useRef<Set<string>>(new Set());
   const autoSaveTimerRef = useRef<number | null>(null);
   const cloudMetaExistsRef = useRef(false);
+  const suppressSampleFallbackRef = useRef(false);
 
   useEffect(() => {
     isDirtyRef.current = isDirty;
@@ -228,7 +235,7 @@ export default function App() {
     if (!authReady) return;
     if (user) return;
     deletedEntryIdsRef.current.clear();
-    loadReportFromLocal(activeReportId, true);
+    loadReportFromLocal(activeReportId, !suppressSampleFallbackRef.current);
   }, [authReady, user, activeReportId, loadReportFromLocal]);
 
   // Cloud subscriptions when authenticated
@@ -835,6 +842,79 @@ export default function App() {
         setBusyAction(null);
         setPendingConfirm(null);
       }
+      return;
+    }
+
+    if (action.kind === 'deleteReports') {
+      const deletable = action.reports.filter((r) => r.status !== 'archived');
+      if (deletable.length === 0) {
+        setPendingConfirm(null);
+        return;
+      }
+
+      const targetIds = deletable.map((r) => r.id);
+      const targetIdSet = new Set(targetIds);
+
+      setBusyAction('deleteReports');
+      try {
+        if (targetIdSet.has(activeReportId)) {
+          if (autoSaveTimerRef.current) {
+            window.clearTimeout(autoSaveTimerRef.current);
+            autoSaveTimerRef.current = null;
+          }
+          setIsDirty(false);
+          isDirtyRef.current = false;
+        }
+
+        if (user) {
+          for (const report of deletable) {
+            await deleteDailyReportFromCloud(user.uid, report.id);
+          }
+        }
+
+        deleteLocalDrafts(targetIds);
+        setLocalReports(listLocalDraftMetas());
+        setCloudReports((prev) => prev.filter((r) => !targetIdSet.has(r.id)));
+
+        if (targetIdSet.has(activeReportId)) {
+          suppressSampleFallbackRef.current = true;
+          const remaining = mergedHistory.filter((r) => !targetIdSet.has(r.id));
+          if (remaining[0]) {
+            setActiveReportId(remaining[0].id);
+          } else {
+            const newId = createReportId();
+            const freshMeta: DailyReportMeta = {
+              ...DEFAULT_META,
+              id: newId,
+              dateStr: getTodayIsoDate(),
+              greeting: settings.defaultGreeting,
+              entryCount: 0,
+            };
+            setMeta(freshMeta);
+            setEntries([]);
+            setSelectedEntryId(null);
+            setEditingEntryIds(new Set());
+            setActiveReportId(newId);
+          }
+        }
+
+        setStatusMessage({
+          type: 'success',
+          text:
+            deletable.length === 1
+              ? `Draf ${formatIndonesianDate(deletable[0].dateStr)} berhasil dihapus.`
+              : `${deletable.length} draf berhasil dihapus.`,
+        });
+      } catch (err) {
+        setStatusMessage({
+          type: 'error',
+          text:
+            err instanceof Error ? err.message : 'Gagal menghapus draf.',
+        });
+      } finally {
+        setBusyAction(null);
+        setPendingConfirm(null);
+      }
     }
   };
 
@@ -982,6 +1062,30 @@ export default function App() {
         variant: 'primary' as const,
       };
     }
+    if (pendingConfirm.kind === 'deleteReports') {
+      const count = pendingConfirm.reports.length;
+      const single = pendingConfirm.reports[0];
+      return {
+        title: count === 1 ? 'Hapus Draf Laporan?' : `Hapus ${count} Draf Laporan?`,
+        description:
+          'Draf yang dihapus akan hilang dari perangkat ini dan dari sinkronisasi Cloud. Data yang sudah disimpan ke Google Sheets tidak akan terhapus.',
+        details:
+          count === 1 && single
+            ? [
+                { label: 'Tanggal Draf', value: formatIndonesianDate(single.dateStr) },
+                { label: 'Jumlah Pesawat', value: `${single.entryCount} pesawat` },
+              ]
+            : [
+                { label: 'Total Draf Dipilih', value: `${count} draf` },
+                {
+                  label: 'Tanggal Terbaru',
+                  value: single ? formatIndonesianDate(single.dateStr) : '-',
+                },
+              ],
+        confirmLabel: count === 1 ? 'Hapus Draf' : `Hapus ${count} Draf`,
+        variant: 'danger' as const,
+      };
+    }
     return {
       title: 'Arsipkan & Kunci Laporan Shift?',
       description:
@@ -1084,17 +1188,39 @@ export default function App() {
       {/* Recent Drafts Quick List */}
       <div className="px-3 pt-4 pb-2 flex-1 overflow-y-auto">
         <div className="px-3 flex items-center justify-between gap-2 mb-2">
-          <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+          <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 truncate">
             Draf &amp; Shift Terbaru
           </p>
-          <button
-            type="button"
-            onClick={handleCreateNewReport}
-            className="inline-flex items-center gap-1 text-[11px] font-semibold text-sky-600 dark:text-sky-400 hover:underline whitespace-nowrap cursor-pointer"
-          >
-            <Plus className="h-3 w-3" />
-            Baru
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {mergedHistory.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setSidebarEditDrafts((prev) => !prev)}
+                className={`inline-flex items-center gap-1 text-[11px] font-semibold whitespace-nowrap cursor-pointer ${
+                  sidebarEditDrafts
+                    ? 'text-red-600 dark:text-red-400 hover:underline'
+                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                }`}
+              >
+                {sidebarEditDrafts ? (
+                  'Selesai'
+                ) : (
+                  <>
+                    <Pencil className="h-3 w-3" />
+                    Edit
+                  </>
+                )}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleCreateNewReport}
+              className="inline-flex items-center gap-1 text-[11px] font-semibold text-sky-600 dark:text-sky-400 hover:underline whitespace-nowrap cursor-pointer"
+            >
+              <Plus className="h-3 w-3" />
+              Baru
+            </button>
+          </div>
         </div>
         {mergedHistory.length === 0 ? (
           <p className="px-3 text-xs text-slate-400 dark:text-slate-500">
@@ -1104,32 +1230,54 @@ export default function App() {
           <div className="space-y-0.5">
             {mergedHistory.slice(0, 7).map((item) => {
               const selected = item.id === activeReportId && activeNav === 'workspace';
+              const isLocked = item.status === 'archived';
               return (
-                <button
+                <div
                   key={item.id}
-                  type="button"
-                  onClick={() => handleSelectReport(item.id)}
-                  className={`w-full text-left rounded-lg px-3 py-2 transition-colors cursor-pointer ${
+                  className={`flex items-center gap-1 rounded-lg transition-colors ${
                     selected
                       ? 'bg-slate-200/70 dark:bg-slate-800 text-slate-900 dark:text-white'
                       : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/50'
                   }`}
                 >
-                  <div className="text-xs font-medium truncate">
-                    {formatIndonesianDate(item.dateStr)}
-                  </div>
-                  <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-500 tabular-nums">
-                    <span>{item.entryCount} pesawat</span>
-                    <span aria-hidden="true">·</span>
-                    <span>
-                      {item.status === 'archived'
-                        ? 'Arsip'
-                        : item.status === 'ready'
-                          ? 'Siap'
-                          : 'Draf'}
-                    </span>
-                  </div>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectReport(item.id)}
+                    className="flex-1 min-w-0 text-left px-3 py-2 cursor-pointer"
+                  >
+                    <div className="text-xs font-medium truncate">
+                      {formatIndonesianDate(item.dateStr)}
+                    </div>
+                    <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-500 tabular-nums">
+                      <span>{item.entryCount} pesawat</span>
+                      <span aria-hidden="true">·</span>
+                      <span>
+                        {item.status === 'archived'
+                          ? 'Arsip'
+                          : item.status === 'ready'
+                            ? 'Siap'
+                            : 'Draf'}
+                      </span>
+                    </div>
+                  </button>
+
+                  {sidebarEditDrafts && !isLocked && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPendingConfirm({
+                          kind: 'deleteReports',
+                          reports: [item],
+                        })
+                      }
+                      title="Hapus draf ini"
+                      aria-label={`Hapus draf ${formatIndonesianDate(item.dateStr)}`}
+                      className="mr-1.5 p-1.5 rounded-md text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50 transition-colors shrink-0 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
               );
             })}
           </div>
@@ -1503,6 +1651,12 @@ export default function App() {
               activeReportId={activeReportId}
               onSelectReport={handleSelectReport}
               onCreateNewReport={handleCreateNewReport}
+              onRequestDeleteReports={(reportsToDelete) =>
+                setPendingConfirm({
+                  kind: 'deleteReports',
+                  reports: reportsToDelete,
+                })
+              }
             />
           )}
 

@@ -3,6 +3,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   onSnapshot,
   query,
   serverTimestamp,
@@ -379,14 +380,51 @@ export async function archiveReportInCloud(
 
 export async function deleteEntryFromCloud(
   uid: string,
-  dateStr: string,
+  reportId: string,
   entryId: string
 ): Promise<void> {
-  const entryPath = `users/${uid}/dailyReports/${dateStr}/entries/${entryId}`;
+  const entryPath = `users/${uid}/dailyReports/${reportId}/entries/${entryId}`;
   try {
     await deleteDoc(doc(db, entryPath));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, entryPath);
+  }
+}
+
+/**
+ * Deletes a non-archived daily report draft and all of its entries from Firestore.
+ */
+export async function deleteDailyReportFromCloud(
+  uid: string,
+  reportId: string
+): Promise<void> {
+  const reportPath = `users/${uid}/dailyReports/${reportId}`;
+  const entriesPath = `${reportPath}/entries`;
+  try {
+    const reportRef = doc(db, reportPath);
+    const reportSnap = await getDoc(reportRef);
+    if (!reportSnap.exists()) return;
+    if (reportSnap.data().status === 'archived') {
+      throw new Error('Laporan yang sudah diarsipkan (terkunci) tidak dapat dihapus.');
+    }
+
+    const entriesSnap = await getDocs(
+      query(collection(db, entriesPath), where('ownerId', '==', uid))
+    );
+
+    const entryDocs = entriesSnap.docs;
+    const CHUNK_SIZE = 450;
+    for (let i = 0; i < entryDocs.length; i += CHUNK_SIZE) {
+      const batch = writeBatch(db);
+      for (const entryDoc of entryDocs.slice(i, i + CHUNK_SIZE)) {
+        batch.delete(entryDoc.ref);
+      }
+      await batch.commit();
+    }
+
+    await deleteDoc(reportRef);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, reportPath);
   }
 }
 

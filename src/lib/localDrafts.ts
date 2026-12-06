@@ -150,6 +150,23 @@ export function saveLocalDraft(bundle: DailyReportBundle): void {
   }
 }
 
+export function deleteLocalDraft(reportId: string): void {
+  deleteLocalDrafts([reportId]);
+}
+
+export function deleteLocalDrafts(reportIds: string[]): void {
+  if (reportIds.length === 0) return;
+  try {
+    const all = loadAllLocalDrafts();
+    for (const id of reportIds) {
+      delete all[id];
+    }
+    localStorage.setItem(DRAFTS_KEY, JSON.stringify(all));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function listLocalDraftMetas(): DailyReportMeta[] {
   const all = loadAllLocalDrafts();
   return Object.values(all)
