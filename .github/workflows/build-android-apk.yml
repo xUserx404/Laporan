@@ -47,8 +47,9 @@ jobs:
               -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
           fi
-          SHA1=$(keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -m1 "SHA1:" | awk '{print $2}')
-          SHA256=$(keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -m1 "SHA256:" | awk '{print $2}')
+          KEYTOOL_OUT=$(keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android -keypass android)
+          SHA1=$(printf '%s\n' "$KEYTOOL_OUT" | awk '$1 == "SHA1:" { print $2 }')
+          SHA256=$(printf '%s\n' "$KEYTOOL_OUT" | awk '$1 == "SHA256:" { print $2 }')
           echo "Android Package Name: id.co.gdps.plm.cleaningbot"
           echo "Android Debug SHA-1:  $SHA1"
           echo "Android Debug SHA-256: $SHA256"
