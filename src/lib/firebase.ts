@@ -1,8 +1,11 @@
+import { Capacitor } from '@capacitor/core';
+import { SocialLogin } from '@capgo/capacitor-social-login';
 import { initializeApp } from 'firebase/app';
 import {
   getAuth,
   GoogleAuthProvider,
   onAuthStateChanged,
+  signInWithCredential,
   signInWithPopup,
   signOut,
   User,
@@ -29,6 +32,7 @@ googleProvider.setCustomParameters({
 // In-memory only OAuth token cache (never persisted to localStorage/sessionStorage)
 let cachedAccessToken: string | null = null;
 let isSigningIn = false;
+let nativeSocialLoginReady = false;
 
 export enum OperationType {
   CREATE = 'create',
@@ -110,12 +114,58 @@ export function initAuth(
   });
 }
 
+async function ensureNativeSocialLogin(): Promise<void> {
+  if (nativeSocialLoginReady) return;
+  const webClientId = firebaseConfig.oAuthClientId;
+  if (!webClientId) {
+    throw new Error('Konfigurasi Google Web Client ID tidak ditemukan.');
+  }
+  await SocialLogin.initialize({
+    google: {
+      webClientId,
+      mode: 'online',
+    },
+  });
+  nativeSocialLoginReady = true;
+}
+
 export async function signInWithGoogleWorkspace(): Promise<{
   user: User;
   accessToken: string | null;
 }> {
   try {
     isSigningIn = true;
+
+    if (Capacitor.isNativePlatform()) {
+      await ensureNativeSocialLogin();
+      const loginRes = await SocialLogin.login({
+        provider: 'google',
+        options: {
+          scopes: ['email', 'profile', ...WORKSPACE_SCOPES],
+          style: 'standard',
+          forceRefreshToken: true,
+        },
+      });
+
+      if (loginRes.result.responseType !== 'online') {
+        throw new Error('Mode login Google Android harus online.');
+      }
+
+      const idToken = loginRes.result.idToken;
+      const accessToken = loginRes.result.accessToken?.token ?? null;
+      if (!idToken) {
+        throw new Error('Token identitas Google tidak diterima dari perangkat Android.');
+      }
+
+      const credential = GoogleAuthProvider.credential(
+        idToken,
+        accessToken ?? undefined
+      );
+      const fbResult = await signInWithCredential(auth, credential);
+      cachedAccessToken = accessToken;
+      return { user: fbResult.user, accessToken: cachedAccessToken };
+    }
+
     const result = await signInWithPopup(auth, googleProvider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
     cachedAccessToken = credential?.accessToken ?? null;
@@ -139,5 +189,13 @@ export function clearGoogleAccessToken(): void {
 
 export async function logoutGoogle(): Promise<void> {
   cachedAccessToken = null;
+  if (Capacitor.isNativePlatform()) {
+    try {
+      await ensureNativeSocialLogin();
+      await SocialLogin.logout({ provider: 'google' });
+    } catch {
+      // Ignore native logout errors when already signed out
+    }
+  }
   await signOut(auth);
 }

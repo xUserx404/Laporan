@@ -27,6 +27,40 @@ jobs:
           distribution: temurin
           java-version: 21
 
+      - name: Cache persistent Android debug keystore
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: android-debug-keystore-v1
+
+      - name: Ensure debug keystore & print SHA-1 for Firebase Console
+        run: |
+          mkdir -p ~/.android
+          if [ ! -f ~/.android/debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore ~/.android/debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          SHA1=$(keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -m1 "SHA1:" | awk '{print $2}')
+          SHA256=$(keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -m1 "SHA256:" | awk '{print $2}')
+          echo "Android Package Name: id.co.gdps.plm.cleaningbot"
+          echo "Android Debug SHA-1:  $SHA1"
+          echo "Android Debug SHA-256: $SHA256"
+          {
+            echo "### Android Native Google Sign-In Fingerprints"
+            echo "- **Package Name**: \`id.co.gdps.plm.cleaningbot\`"
+            echo "- **SHA-1**: \`$SHA1\`"
+            echo "- **SHA-256**: \`$SHA256\`"
+            echo ""
+            echo "Tambahkan aplikasi Android ini (Package Name + SHA-1 di atas) di **Firebase Console → Project Settings → Add app → Android** agar Login Google native berfungsi di APK."
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Install dependencies
         run: npm install --legacy-peer-deps
 

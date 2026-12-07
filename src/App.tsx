@@ -625,11 +625,14 @@ export default function App() {
         text: `Berhasil masuk sebagai ${res.user.email}. Sinkronisasi Cloud & Google Sheets aktif.`,
       });
     } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      const host = typeof window !== 'undefined' ? window.location.hostname : 'localhost';
       setStatusMessage({
         type: 'error',
-        text:
-          err instanceof Error
-            ? `Login Google dibatalkan atau gagal: ${err.message}`
+        text: msg.includes('auth/unauthorized-domain')
+          ? `Domain "${host}" belum terdaftar di Firebase Authentication. Tambahkan "${host}" di Firebase Console → Authentication → Settings → Authorized domains.`
+          : msg
+            ? `Login Google dibatalkan atau gagal: ${msg}`
             : 'Login Google gagal.',
       });
     } finally {
