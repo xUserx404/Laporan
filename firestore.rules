@@ -94,18 +94,19 @@ service cloud.firestore {
     function isValidUserSettings(data, userId) {
       return data.keys().hasAll([
         'ownerId', 'spreadsheetId', 'spreadsheetTitle', 'sheetName',
-        'autoSaveEnabled', 'autoSyncSheets', 'whatsappPhone',
+        'appsScriptUrl', 'autoSaveEnabled', 'autoSyncSheets', 'whatsappPhone',
         'defaultGreeting', 'createdAt', 'updatedAt'
       ])
       && data.keys().hasOnly([
         'ownerId', 'spreadsheetId', 'spreadsheetTitle', 'sheetName',
-        'autoSaveEnabled', 'autoSyncSheets', 'whatsappPhone',
+        'appsScriptUrl', 'autoSaveEnabled', 'autoSyncSheets', 'whatsappPhone',
         'defaultGreeting', 'createdAt', 'updatedAt'
       ])
       && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId
       && data.spreadsheetId is string && data.spreadsheetId.size() <= 128
       && data.spreadsheetTitle is string && data.spreadsheetTitle.size() <= 200
       && data.sheetName is string && data.sheetName.size() <= 100
+      && data.appsScriptUrl is string && data.appsScriptUrl.size() <= 300
       && data.autoSaveEnabled is bool
       && data.autoSyncSheets is bool
       && data.whatsappPhone is string && data.whatsappPhone.size() <= 30
@@ -271,7 +272,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'spreadsheetId', 'spreadsheetTitle', 'sheetName',
+          'spreadsheetId', 'spreadsheetTitle', 'sheetName', 'appsScriptUrl',
           'autoSaveEnabled', 'autoSyncSheets', 'whatsappPhone',
           'defaultGreeting', 'updatedAt'
         ]);

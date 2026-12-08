@@ -51,6 +51,7 @@ export interface UserSettings {
   spreadsheetId: string;
   spreadsheetTitle: string;
   sheetName: string;
+  appsScriptUrl: string;
   autoSaveEnabled: boolean;
   autoSyncSheets: boolean;
   whatsappPhone: string;
@@ -110,6 +111,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   spreadsheetId: '',
   spreadsheetTitle: '',
   sheetName: '',
+  appsScriptUrl: '',
   autoSaveEnabled: true,
   autoSyncSheets: false,
   whatsappPhone: '',

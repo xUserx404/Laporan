@@ -138,10 +138,17 @@ function generateReports(payload) {
 }
 
 function appendToSpreadsheet(payload) {
-  const ss = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID);
-  let sheet = ss.getSheetByName(CONFIG.SHEET_NAME);
+  const ss =
+    CONFIG.SPREADSHEET_ID && CONFIG.SPREADSHEET_ID !== 'GANTI_DENGAN_SPREADSHEET_ID_ANDA'
+      ? SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID)
+      : SpreadsheetApp.getActiveSpreadsheet();
+  if (!ss) {
+    throw new Error('Spreadsheet aktif tidak ditemukan. Jalankan script ini dari dalam Google Sheets (Extensions -> Apps Script) atau isi CONFIG.SPREADSHEET_ID.');
+  }
+  const targetSheetName = (payload.sheetName && String(payload.sheetName).trim()) || CONFIG.SHEET_NAME;
+  let sheet = ss.getSheetByName(targetSheetName);
   if (!sheet) {
-    sheet = ss.insertSheet(CONFIG.SHEET_NAME);
+    sheet = ss.insertSheet(targetSheetName);
   }
   if (sheet.getLastRow() === 0) {
     sheet.appendRow([
@@ -173,6 +180,13 @@ function appendToSpreadsheet(payload) {
     sheet.getRange(sheet.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows);
   }
   return rows.length;
+}
+
+function doGet() {
+  return ContentService.createTextOutput(JSON.stringify({
+    ok: true,
+    service: 'GDPS PLM Aircraft Cleaning Report Bot'
+  })).setMimeType(ContentService.MimeType.JSON);
 }
 
 function doPost(e) {

@@ -446,6 +446,7 @@ export function subscribeUserSettings(
         spreadsheetId: String(d.spreadsheetId ?? ''),
         spreadsheetTitle: String(d.spreadsheetTitle ?? ''),
         sheetName: String(d.sheetName ?? ''),
+        appsScriptUrl: String(d.appsScriptUrl ?? ''),
         autoSaveEnabled:
           typeof d.autoSaveEnabled === 'boolean' ? d.autoSaveEnabled : true,
         autoSyncSheets:
@@ -478,6 +479,7 @@ export async function saveUserSettingsToCloud(
       spreadsheetId: clampString(settings.spreadsheetId.trim(), 128),
       spreadsheetTitle: clampString(settings.spreadsheetTitle.trim(), 200),
       sheetName: clampString(settings.sheetName.trim(), 100),
+      appsScriptUrl: clampString((settings.appsScriptUrl ?? '').trim(), 300),
       autoSaveEnabled: Boolean(settings.autoSaveEnabled),
       autoSyncSheets: Boolean(settings.autoSyncSheets),
       whatsappPhone: clampString(settings.whatsappPhone.trim(), 30),

@@ -1,16 +1,23 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   CheckCircle2,
+  Code2,
   Download,
   ExternalLink,
   FileSpreadsheet,
   Link2,
   PlusCircle,
   RefreshCw,
+  Send,
+  Trash2,
 } from 'lucide-react';
 import { GreetingType, UserSettings } from '../types';
 import { GoogleSignInButton } from './GoogleSignInButton';
-import { parseSpreadsheetId, SpreadsheetInfo } from '../lib/googleSheets';
+import {
+  isValidAppsScriptUrl,
+  parseSpreadsheetId,
+  SpreadsheetInfo,
+} from '../lib/googleSheets';
 
 interface SheetsSettingsViewProps {
   isSignedIn: boolean;
@@ -22,9 +29,11 @@ interface SheetsSettingsViewProps {
   statusMessage: { type: 'success' | 'error'; text: string } | null;
   onSignIn: () => void;
   onUpdateSettings: (patch: Partial<UserSettings>) => void;
+  onSaveAndTestAppsScript: (url: string, sheetName: string) => Promise<void>;
+  onOpenScriptExport: () => void;
   onRequestCreateSpreadsheet: (title: string) => void;
   onConnectExistingSpreadsheet: (spreadsheetId: string) => Promise<SpreadsheetInfo | null>;
-  onRequestSyncToday: () => void;
+  onRequestSyncToday: (preferredMode?: 'appsScript' | 'oauth') => void;
   onDownloadCsv: () => void;
 }
 
@@ -38,21 +47,47 @@ export const SheetsSettingsView: React.FC<SheetsSettingsViewProps> = ({
   statusMessage,
   onSignIn,
   onUpdateSettings,
+  onSaveAndTestAppsScript,
+  onOpenScriptExport,
   onRequestCreateSpreadsheet,
   onConnectExistingSpreadsheet,
   onRequestSyncToday,
   onDownloadCsv,
 }) => {
   const [sheetUrlInput, setSheetUrlInput] = useState(settings.spreadsheetId);
+  const [appsScriptInput, setAppsScriptInput] = useState(settings.appsScriptUrl);
+  const [appsScriptTabInput, setAppsScriptTabInput] = useState(
+    settings.sheetName || 'Log Harian Cleaning'
+  );
   const [newSheetTitle, setNewSheetTitle] = useState(
     'Log Harian Aircraft Cleaning - PT. GDPS Sta. PLM'
   );
+
+  useEffect(() => {
+    setAppsScriptInput(settings.appsScriptUrl);
+  }, [settings.appsScriptUrl]);
+
+  useEffect(() => {
+    if (settings.sheetName) {
+      setAppsScriptTabInput(settings.sheetName);
+    }
+  }, [settings.sheetName]);
+
+  const appsScriptConnected = isValidAppsScriptUrl(settings.appsScriptUrl);
 
   const handleConnect = async (e: React.FormEvent) => {
     e.preventDefault();
     const parsedId = parseSpreadsheetId(sheetUrlInput);
     if (!parsedId) return;
     await onConnectExistingSpreadsheet(parsedId);
+  };
+
+  const handleAppsScriptSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await onSaveAndTestAppsScript(
+      appsScriptInput.trim(),
+      appsScriptTabInput.trim() || 'Log Harian Cleaning'
+    );
   };
 
   const tabOptions =
@@ -77,15 +112,145 @@ export const SheetsSettingsView: React.FC<SheetsSettingsViewProps> = ({
         </div>
       )}
 
-      {/* Google Sheets Integration Section */}
+      {/* Direct Google Apps Script Webhook (Works in Android APK without Google Login / SHA-1) */}
       <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A26] overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-              Integrasi Log Harian Google Sheets
+              Kirim Langsung ke Google Sheets via Apps Script (Cocok untuk Android APK)
             </h2>
             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-              Simpan catatan pengerjaan pesawat harian langsung ke Google Sheets Anda.
+              Simpan log pengerjaan pesawat ke Google Sheets milik Anda tanpa perlu Login Google atau pengaturan SHA-1.
+            </p>
+          </div>
+          <Send className="h-5 w-5 text-sky-600 dark:text-sky-400 shrink-0" />
+        </div>
+
+        <div className="p-5 space-y-4">
+          {appsScriptConnected && (
+            <div className="rounded-lg border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/50 dark:bg-emerald-950/20 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-1 min-w-0">
+                <div className="flex items-center gap-2 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                  <CheckCircle2 className="h-4 w-4 shrink-0" />
+                  <span>Apps Script Web App Aktif (Tanpa Login Google)</span>
+                </div>
+                <p className="text-xs text-slate-600 dark:text-slate-300 font-mono truncate">
+                  {settings.appsScriptUrl}
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Tab tujuan: <span className="font-semibold">{settings.sheetName || 'Log Harian Cleaning'}</span>
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={busyAction !== null}
+                  onClick={() => onRequestSyncToday('appsScript')}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700 transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Simpan Log Hari Ini
+                </button>
+                <button
+                  type="button"
+                  disabled={busyAction !== null}
+                  onClick={() => {
+                    setAppsScriptInput('');
+                    onUpdateSettings({ appsScriptUrl: '' });
+                  }}
+                  title="Putuskan URL Apps Script"
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#162030] px-2.5 py-2 text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors cursor-pointer"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Hapus
+                </button>
+              </div>
+            </div>
+          )}
+
+          <form onSubmit={handleAppsScriptSubmit} className="space-y-3">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div className="md:col-span-2">
+                <label
+                  htmlFor="apps-script-url-input"
+                  className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
+                >
+                  URL Web App Google Apps Script (/exec)
+                </label>
+                <input
+                  id="apps-script-url-input"
+                  type="url"
+                  value={appsScriptInput}
+                  onChange={(e) => setAppsScriptInput(e.target.value)}
+                  placeholder="https://script.google.com/macros/s/.../exec"
+                  className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D141F] px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500/30"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="apps-script-tab-input"
+                  className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
+                >
+                  Nama Tab Sheet
+                </label>
+                <input
+                  id="apps-script-tab-input"
+                  type="text"
+                  value={appsScriptTabInput}
+                  onChange={(e) => setAppsScriptTabInput(e.target.value)}
+                  placeholder="Log Harian Cleaning"
+                  className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D141F] px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500/30"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="submit"
+                disabled={busyAction !== null || !appsScriptInput.trim()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-700 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <Link2 className="h-3.5 w-3.5" />
+                {busyAction === 'testAppsScript'
+                  ? 'Menguji Koneksi...'
+                  : 'Simpan & Tes Koneksi'}
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenScriptExport}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#162030] px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#1E2B3E] transition-colors cursor-pointer"
+              >
+                <Code2 className="h-3.5 w-3.5" />
+                Salin Kode Code.gs
+              </button>
+            </div>
+          </form>
+
+          <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B111A] p-3.5 text-xs text-slate-600 dark:text-slate-300 space-y-1.5">
+            <p className="font-semibold text-slate-800 dark:text-slate-200">
+              Cara pasang 1 kali (2 menit):
+            </p>
+            <ol className="list-decimal list-inside space-y-1 leading-relaxed">
+              <li>Buka Google Sheets Anda di browser → klik menu <strong>Extensions → Apps Script</strong>.</li>
+              <li>Klik tombol <strong>Salin Kode Code.gs</strong> di atas, tempel menggantikan isi <code>Code.gs</code>, lalu simpan.</li>
+              <li>Klik <strong>Deploy → New deployment → Web app</strong> → atur <em>Execute as: Me</em> dan <em>Who has access: Anyone</em> → klik <strong>Deploy</strong>.</li>
+              <li>Salin URL Web App (berakhiran <code>/exec</code>), tempel di kolom atas, lalu klik <strong>Simpan &amp; Tes Koneksi</strong>.</li>
+            </ol>
+          </div>
+        </div>
+      </section>
+
+      {/* Google Sheets Integration Section (OAuth — Browser Web) */}
+      <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#121A26] overflow-hidden">
+        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+              Integrasi Google Sheets via Login Akun Google (Versi Web)
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+              Alternatif untuk browser web: simpan log otomatis dan sinkronkan draf Cloud secara real-time.
             </p>
           </div>
           <FileSpreadsheet className="h-5 w-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
@@ -143,7 +308,7 @@ export const SheetsSettingsView: React.FC<SheetsSettingsViewProps> = ({
                     <button
                       type="button"
                       disabled={busyAction !== null}
-                      onClick={onRequestSyncToday}
+                      onClick={() => onRequestSyncToday('oauth')}
                       className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700 transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
                     >
                       <RefreshCw className="h-3.5 w-3.5" />
@@ -271,7 +436,7 @@ export const SheetsSettingsView: React.FC<SheetsSettingsViewProps> = ({
             Pengaturan Otomatisasi &amp; Template
           </h2>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-            Pengaturan ini disinkronkan ke cloud agar konsisten di ponsel maupun komputer.
+            Pengaturan ini disimpan di perangkat dan disinkronkan ke cloud saat login.
           </p>
         </div>
 

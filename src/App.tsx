@@ -60,10 +60,13 @@ import {
 } from './lib/firestoreSync';
 import {
   appendDailyLogToSheets,
+  appendDailyLogViaAppsScript,
   createDailyLogSpreadsheet,
   fetchSpreadsheetMetadata,
+  isValidAppsScriptUrl,
   SheetsAuthExpiredError,
   SpreadsheetInfo,
+  testAppsScriptConnection,
 } from './lib/googleSheets';
 import {
   createBlankEntry,
@@ -95,7 +98,7 @@ import { ConfirmModal } from './components/ConfirmModal';
 type NavSection = 'workspace' | 'templates' | 'scripts' | 'history' | 'sheets';
 
 type PendingConfirm =
-  | { kind: 'syncSheets' }
+  | { kind: 'syncSheets'; mode: 'oauth' | 'appsScript' }
   | { kind: 'createSheet'; title: string }
   | { kind: 'archiveReport' }
   | { kind: 'deleteReports'; reports: DailyReportMeta[] }
@@ -699,6 +702,43 @@ export default function App() {
     }
   };
 
+  const handleSaveAndTestAppsScript = async (
+    url: string,
+    sheetName: string
+  ) => {
+    setStatusMessage(null);
+    if (!isValidAppsScriptUrl(url)) {
+      setStatusMessage({
+        type: 'error',
+        text: 'URL tidak valid. Pastikan Anda menyalin URL Web App Google Apps Script (berawalan https://script.google.com/macros/s/ dan berakhiran /exec).',
+      });
+      return;
+    }
+
+    setBusyAction('testAppsScript');
+    try {
+      await handleUpdateSettings({
+        appsScriptUrl: url,
+        sheetName: sheetName || 'Log Harian Cleaning',
+      });
+      const res = await testAppsScriptConnection(url);
+      setStatusMessage({
+        type: 'success',
+        text: `${res.message} URL tersimpan di perangkat Anda.`,
+      });
+    } catch (err) {
+      setStatusMessage({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? `URL tersimpan, namun tes koneksi gagal: ${err.message}`
+            : 'Gagal menguji koneksi Apps Script.',
+      });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
   // Executed ONLY after user confirms in ConfirmModal
   const executeConfirmedAction = async () => {
     if (!pendingConfirm) return;
@@ -749,6 +789,56 @@ export default function App() {
     }
 
     if (action.kind === 'syncSheets') {
+      if (action.mode === 'appsScript') {
+        setBusyAction('syncSheets');
+        try {
+          if (isDirty) {
+            await persistCurrentReport(meta, entries, false);
+          }
+
+          const result = await appendDailyLogViaAppsScript(
+            settings.appsScriptUrl,
+            meta,
+            entries,
+            settings.sheetName || 'Log Harian Cleaning'
+          );
+
+          const nowIso = new Date().toISOString();
+          setMeta((prev) => ({
+            ...prev,
+            sheetsSyncedAt: nowIso,
+            status: prev.status === 'archived' ? 'archived' : 'ready',
+          }));
+
+          if (user) {
+            await recordSheetsSyncInCloud(user.uid, meta.id, nowIso);
+          } else {
+            saveLocalDraft({
+              meta: { ...meta, sheetsSyncedAt: nowIso, status: 'ready' },
+              entries,
+            });
+            setLocalReports(listLocalDraftMetas());
+          }
+
+          setStatusMessage({
+            type: 'success',
+            text: `${result.appendedRows} baris log harian berhasil dikirim ke Google Sheets via Apps Script (Tab: ${settings.sheetName || 'Log Harian Cleaning'}).`,
+          });
+        } catch (err) {
+          setStatusMessage({
+            type: 'error',
+            text:
+              err instanceof Error
+                ? err.message
+                : 'Gagal mengirim log harian via Apps Script.',
+          });
+        } finally {
+          setBusyAction(null);
+          setPendingConfirm(null);
+        }
+        return;
+      }
+
       const token = getGoogleAccessToken();
       if (!token) {
         setPendingConfirm(null);
@@ -756,7 +846,7 @@ export default function App() {
         setActiveNav('sheets');
         setStatusMessage({
           type: 'error',
-          text: 'Sesi Google Sheets perlu diperbarui. Klik Otorisasi Google Sheets untuk melanjutkan.',
+          text: 'Sesi Google Sheets perlu diperbarui. Klik Otorisasi Google Sheets atau gunakan URL Apps Script.',
         });
         return;
       }
@@ -921,8 +1011,8 @@ export default function App() {
     }
   };
 
-  // Trigger Google Sheets sync with validation + confirmation dialog
-  const handleRequestSyncSheets = () => {
+  // Trigger Google Sheets sync with validation + confirmation dialog (Apps Script or OAuth)
+  const handleRequestSyncSheets = (preferredMode?: 'appsScript' | 'oauth') => {
     setStatusMessage(null);
     if (entries.length === 0) {
       setStatusMessage({
@@ -938,23 +1028,51 @@ export default function App() {
       });
       return;
     }
-    if (!user || !hasSheetsToken) {
+
+    const canUseAppsScript = isValidAppsScriptUrl(settings.appsScriptUrl);
+    const canUseOAuth = Boolean(user && hasSheetsToken && settings.spreadsheetId);
+
+    if (preferredMode === 'appsScript') {
+      if (canUseAppsScript) {
+        setPendingConfirm({ kind: 'syncSheets', mode: 'appsScript' });
+        return;
+      }
       setActiveNav('sheets');
       setStatusMessage({
         type: 'error',
-        text: 'Silakan masuk / otorisasi Google Sheets terlebih dahulu.',
+        text: 'Tempel URL Web App Google Apps Script (/exec) terlebih dahulu di bawah ini.',
       });
       return;
     }
-    if (!settings.spreadsheetId) {
+
+    if (preferredMode === 'oauth') {
+      if (canUseOAuth) {
+        setPendingConfirm({ kind: 'syncSheets', mode: 'oauth' });
+        return;
+      }
       setActiveNav('sheets');
       setStatusMessage({
         type: 'error',
-        text: 'Belum ada spreadsheet tujuan. Buat spreadsheet baru atau hubungkan spreadsheet Anda di bawah ini.',
+        text: 'Silakan masuk dengan Google dan hubungkan spreadsheet terlebih dahulu.',
       });
       return;
     }
-    setPendingConfirm({ kind: 'syncSheets' });
+
+    if (canUseAppsScript) {
+      setPendingConfirm({ kind: 'syncSheets', mode: 'appsScript' });
+      return;
+    }
+
+    if (canUseOAuth) {
+      setPendingConfirm({ kind: 'syncSheets', mode: 'oauth' });
+      return;
+    }
+
+    setActiveNav('sheets');
+    setStatusMessage({
+      type: 'error',
+      text: 'Belum ada koneksi Google Sheets. Tempel URL Web App Apps Script (cocok untuk Android APK tanpa login) atau masuk dengan Google di bawah ini.',
+    });
   };
 
   const handleDownloadCsv = () => {
@@ -979,15 +1097,19 @@ export default function App() {
 
   const handleManualSave = async () => {
     await persistCurrentReport(meta, entries, true);
+    const canUseAppsScript = isValidAppsScriptUrl(settings.appsScriptUrl);
+    const canUseOAuth = Boolean(settings.spreadsheetId && hasSheetsToken);
     if (
       settings.autoSyncSheets &&
-      settings.spreadsheetId &&
-      hasSheetsToken &&
+      (canUseAppsScript || canUseOAuth) &&
       entries.length > 0 &&
       validation.errorCount === 0 &&
       validation.isReadyForFinish
     ) {
-      setPendingConfirm({ kind: 'syncSheets' });
+      setPendingConfirm({
+        kind: 'syncSheets',
+        mode: canUseAppsScript ? 'appsScript' : 'oauth',
+      });
     }
   };
 
@@ -1045,14 +1167,18 @@ export default function App() {
     if (pendingConfirm.kind === 'syncSheets') {
       const qgCount = entries.filter((e) => e.airline === 'Citilink').length;
       const gaCount = entries.filter((e) => e.airline === 'Garuda').length;
+      const isAppsScript = pendingConfirm.mode === 'appsScript';
       return {
         title: 'Konfirmasi Simpan Log ke Google Sheets',
-        description:
-          'Baris pengerjaan pesawat berikut akan ditambahkan ke bagian bawah spreadsheet Google Sheets Anda.',
+        description: isAppsScript
+          ? 'Baris pengerjaan pesawat berikut akan dikirim langsung ke Web App Google Apps Script Anda untuk ditambahkan ke Google Sheets.'
+          : 'Baris pengerjaan pesawat berikut akan ditambahkan ke bagian bawah spreadsheet Google Sheets Anda.',
         details: [
           {
-            label: 'Spreadsheet',
-            value: settings.spreadsheetTitle || settings.spreadsheetId,
+            label: isAppsScript ? 'Metode Kirim' : 'Spreadsheet',
+            value: isAppsScript
+              ? 'Google Apps Script Web App (Tanpa Login)'
+              : settings.spreadsheetTitle || settings.spreadsheetId,
           },
           { label: 'Tab Sheet', value: settings.sheetName || 'Log Harian Cleaning' },
           { label: 'Tanggal Shift', value: formatIndonesianDate(meta.dateStr) },
@@ -1415,7 +1541,7 @@ export default function App() {
             <button
               type="button"
               disabled={busyAction !== null}
-              onClick={handleRequestSyncSheets}
+              onClick={() => handleRequestSyncSheets()}
               className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-sky-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
             >
               <FileSpreadsheet className="h-3.5 w-3.5" />
@@ -1674,6 +1800,8 @@ export default function App() {
               statusMessage={statusMessage}
               onSignIn={handleGoogleSignIn}
               onUpdateSettings={handleUpdateSettings}
+              onSaveAndTestAppsScript={handleSaveAndTestAppsScript}
+              onOpenScriptExport={() => setActiveNav('scripts')}
               onRequestCreateSpreadsheet={(title) =>
                 setPendingConfirm({ kind: 'createSheet', title })
               }

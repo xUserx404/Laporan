@@ -214,6 +214,11 @@
           "maxLength": 100,
           "description": "Target tab name inside the spreadsheet."
         },
+        "appsScriptUrl": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Google Apps Script Web App URL for direct Sheets logging without OAuth."
+        },
         "autoSaveEnabled": {
           "type": "boolean",
           "description": "Whether drafts auto-save to cloud."
@@ -248,6 +253,7 @@
         "spreadsheetId",
         "spreadsheetTitle",
         "sheetName",
+        "appsScriptUrl",
         "autoSaveEnabled",
         "autoSyncSheets",
         "whatsappPhone",
