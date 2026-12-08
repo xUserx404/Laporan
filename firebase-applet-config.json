@@ -1,12 +1,12 @@
 {
-  "projectId": "ethereal-song-gr5vm",
-  "appId": "1:876973592854:web:e4c22f7b182f0a36138037",
-  "apiKey": "AIzaSyDUBQsrWaUISnOWZUV8NePGInWQoGxZVC8",
-  "authDomain": "ethereal-song-gr5vm.firebaseapp.com",
-  "firestoreDatabaseId": "ai-studio-35bcd764-c842-4a7b-9a60-97960c54c70b",
-  "storageBucket": "ethereal-song-gr5vm.firebasestorage.app",
-  "messagingSenderId": "876973592854",
+  "projectId": "gdps-plm-cleaning-bot",
+  "appId": "1:286127452998:web:3db10555f8f65a43ac2b47",
+  "apiKey": "AIzaSyAo26haLSJIyvw1plsjp-MYjUmiek1ET0Y",
+  "authDomain": "gdps-plm-cleaning-bot.firebaseapp.com",
+  "firestoreDatabaseId": "(default)",
+  "storageBucket": "gdps-plm-cleaning-bot.firebasestorage.app",
+  "messagingSenderId": "286127452998",
   "measurementId": "",
-  "oAuthClientId": "876973592854-p17jij5bnmgb41c1g81i9ef2l9i28r1s.apps.googleusercontent.com",
+  "oAuthClientId": "286127452998-cs3cgo28rum9nefapjco13s407sgk1q7.apps.googleusercontent.com",
   "recaptchaSiteKey": ""
 }
