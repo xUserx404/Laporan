@@ -89,6 +89,25 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
 
+      - name: Verify actual APK SHA-1 & bundled Firebase config
+        run: |
+          APK_CERT=$(keytool -printcert -jarfile android/app/build/outputs/apk/debug/app-debug.apk)
+          APK_SHA1=$(printf '%s\n' "$APK_CERT" | awk '$1 == "SHA1:" { print $2 }')
+          APK_SHA256=$(printf '%s\n' "$APK_CERT" | awk '$1 == "SHA256:" { print $2 }')
+          FB_PROJECT=$(node -p "require('./firebase-applet-config.json').projectId || ''")
+          FB_CLIENT=$(node -p "require('./firebase-applet-config.json').oAuthClientId || ''")
+          echo "Verified APK SHA-1:  $APK_SHA1"
+          echo "Bundled projectId:   $FB_PROJECT"
+          echo "Bundled Web Client:  $FB_CLIENT"
+          {
+            echo ""
+            echo "### Verified Built APK Config (Cocokkan dengan Google Cloud Credentials)"
+            echo "- **Firebase Project ID**: \`$FB_PROJECT\`"
+            echo "- **Bundled Web Client ID (\`oAuthClientId\`)**: \`$FB_CLIENT\`"
+            echo "- **Actual APK SHA-1 (dari \`app-debug.apk\`)**: \`$APK_SHA1\`"
+            echo "- **Actual APK SHA-256**: \`$APK_SHA256\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
         with:
