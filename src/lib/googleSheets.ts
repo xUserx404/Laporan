@@ -1,3 +1,4 @@
+import { Capacitor, CapacitorHttp } from '@capacitor/core';
 import { AircraftEntry, DailyReportMeta } from '../types';
 import { formatIndonesianDate } from './templates';
 
@@ -250,6 +251,124 @@ export function isValidAppsScriptUrl(rawUrl: string): boolean {
   }
 }
 
+const APPS_SCRIPT_ACCESS_HINT =
+  'Pastikan di Google Apps Script → Deploy → Manage deployments: (1) Execute as = "Me", (2) Who has access = "Anyone" (bukan "Only myself"), (3) URL berakhiran "/exec" (bukan "/dev"), dan (4) setelah ubah Code.gs sudah Deploy versi baru (New version).';
+
+function findHeaderIgnoreCase(
+  headers: Record<string, string> | undefined,
+  name: string
+): string | undefined {
+  if (!headers) return undefined;
+  const target = name.toLowerCase();
+  for (const [k, v] of Object.entries(headers)) {
+    if (k.toLowerCase() === target) {
+      return v;
+    }
+  }
+  return undefined;
+}
+
+async function requestAppsScript(
+  url: string,
+  method: 'GET' | 'POST',
+  body?: string
+): Promise<{ status: number; text: string }> {
+  if (Capacitor.isNativePlatform()) {
+    let currentUrl = url;
+    let currentMethod: 'GET' | 'POST' = method;
+    let currentBody = body;
+
+    for (let hop = 0; hop < 6; hop += 1) {
+      const response = await CapacitorHttp.request({
+        url: currentUrl,
+        method: currentMethod,
+        headers:
+          currentMethod === 'POST'
+            ? { 'Content-Type': 'text/plain;charset=utf-8' }
+            : undefined,
+        data: currentMethod === 'POST' ? currentBody : undefined,
+        disableRedirects: true,
+        responseType: 'text',
+        connectTimeout: 20000,
+        readTimeout: 20000,
+      });
+
+      const status = response.status;
+      if (status >= 300 && status < 400) {
+        const location = findHeaderIgnoreCase(response.headers, 'location');
+        if (!location) {
+          throw new Error(`Apps Script mengembalikan redirect (${status}) tanpa alamat tujuan.`);
+        }
+        const resolved = new URL(location, currentUrl).toString();
+        if (resolved.includes('accounts.google.com')) {
+          throw new Error(
+            `Apps Script meminta login Google (akses belum dibuka ke publik). ${APPS_SCRIPT_ACCESS_HINT}`
+          );
+        }
+        currentUrl = resolved;
+        if (status === 301 || status === 302 || status === 303) {
+          currentMethod = 'GET';
+          currentBody = undefined;
+        }
+        continue;
+      }
+
+      const rawText =
+        typeof response.data === 'string'
+          ? response.data
+          : JSON.stringify(response.data ?? '');
+      if (
+        rawText.includes('accounts.google.com/ServiceLogin') ||
+        rawText.includes('Sign in - Google Accounts')
+      ) {
+        throw new Error(
+          `Apps Script meminta login Google (akses belum dibuka ke publik). ${APPS_SCRIPT_ACCESS_HINT}`
+        );
+      }
+
+      return { status, text: rawText };
+    }
+
+    throw new Error('Terlalu banyak redirect saat menghubungi Google Apps Script.');
+  }
+
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method,
+      headers:
+        method === 'POST'
+          ? { 'Content-Type': 'text/plain;charset=utf-8' }
+          : undefined,
+      body: method === 'POST' ? body : undefined,
+      redirect: 'follow',
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (
+      msg.toLowerCase().includes('failed to fetch') ||
+      msg.toLowerCase().includes('networkerror') ||
+      msg.toLowerCase().includes('load failed')
+    ) {
+      throw new Error(
+        `Gagal menghubungi Apps Script (diblokir CORS / akses belum publik). ${APPS_SCRIPT_ACCESS_HINT}`
+      );
+    }
+    throw err;
+  }
+
+  const text = await res.text();
+  if (
+    res.url.includes('accounts.google.com') ||
+    text.includes('accounts.google.com/ServiceLogin')
+  ) {
+    throw new Error(
+      `Apps Script meminta login Google (akses belum dibuka ke publik). ${APPS_SCRIPT_ACCESS_HINT}`
+    );
+  }
+  return { status: res.status, text };
+}
+
 /**
  * Tests reachability of a deployed Google Apps Script Web App URL via GET.
  */
@@ -263,18 +382,20 @@ export async function testAppsScriptConnection(
     );
   }
 
-  const res = await fetch(url, {
-    method: 'GET',
-    redirect: 'follow',
-  });
-
-  if (!res.ok) {
+  if (url.endsWith('/dev')) {
     throw new Error(
-      `Apps Script merespons HTTP ${res.status}. Pastikan deployment diatur "Who has access: Anyone".`
+      'Anda menempel URL uji coba (/dev) yang wajib login Google. Gunakan URL Web App resmi yang berakhiran "/exec" dari menu Deploy → New deployment.'
     );
   }
 
-  const text = await res.text();
+  const { status, text } = await requestAppsScript(url, 'GET');
+
+  if (status < 200 || status >= 300) {
+    throw new Error(
+      `Apps Script merespons HTTP ${status}. ${APPS_SCRIPT_ACCESS_HINT}`
+    );
+  }
+
   try {
     const json = JSON.parse(text) as { ok?: boolean; service?: string };
     if (json.ok) {
@@ -311,6 +432,12 @@ export async function appendDailyLogViaAppsScript(
     );
   }
 
+  if (url.endsWith('/dev')) {
+    throw new Error(
+      'URL Web App berakhiran "/dev" tidak dapat dipakai langsung. Ganti dengan URL deployment berakhiran "/exec".'
+    );
+  }
+
   const orderedEntries = [...entries]
     .sort((a, b) => a.sortOrder - b.sortOrder)
     .map((e) => ({
@@ -326,37 +453,30 @@ export async function appendDailyLogViaAppsScript(
       recapStatus: e.recapStatus,
     }));
 
-  // Use text/plain to avoid CORS preflight (OPTIONS), which Google Apps Script does not support
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'text/plain;charset=utf-8',
-    },
-    body: JSON.stringify({
-      dateStr: meta.dateStr,
-      greeting: meta.greeting,
-      teamHeader: meta.teamHeader,
-      companyName: meta.companyName,
-      stationCode: meta.stationCode,
-      sheetName: sheetName?.trim() || 'Log Harian Cleaning',
-      entries: orderedEntries,
-    }),
-    redirect: 'follow',
+  const payloadJson = JSON.stringify({
+    dateStr: meta.dateStr,
+    greeting: meta.greeting,
+    teamHeader: meta.teamHeader,
+    companyName: meta.companyName,
+    stationCode: meta.stationCode,
+    sheetName: sheetName?.trim() || 'Log Harian Cleaning',
+    entries: orderedEntries,
   });
 
-  if (!res.ok) {
+  const { status, text } = await requestAppsScript(url, 'POST', payloadJson);
+
+  if (status < 200 || status >= 300) {
     throw new Error(
-      `Gagal mengirim ke Apps Script (HTTP ${res.status}). Pastikan akses Web App diatur ke "Anyone".`
+      `Gagal mengirim ke Apps Script (HTTP ${status}). ${APPS_SCRIPT_ACCESS_HINT}`
     );
   }
 
-  const text = await res.text();
   let data: { ok?: boolean; appendedRows?: number; error?: string; errors?: string[] };
   try {
     data = JSON.parse(text);
   } catch {
     throw new Error(
-      'Respons Apps Script bukan JSON. Pastikan Anda menyalin URL Web App (/exec) dan akses diatur ke "Anyone".'
+      `Respons Apps Script bukan JSON. ${APPS_SCRIPT_ACCESS_HINT}`
     );
   }
 
