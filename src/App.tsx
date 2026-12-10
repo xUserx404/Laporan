@@ -63,7 +63,10 @@ import {
   appendDailyLogViaAppsScript,
   createDailyLogSpreadsheet,
   fetchSpreadsheetMetadata,
+  getMonthlySheetName,
   isValidAppsScriptUrl,
+  MONTHLY_SHEET_MODE,
+  resolveTargetSheetName,
   SheetsAuthExpiredError,
   SpreadsheetInfo,
   testAppsScriptConnection,
@@ -673,15 +676,15 @@ export default function App() {
     try {
       const info = await fetchSpreadsheetMetadata(token, spreadsheetId);
       setAvailableTabs(info.sheetNames);
-      const targetTab = info.sheetNames[0] ?? 'Sheet1';
+      const monthlyTab = getMonthlySheetName(meta.dateStr);
       await handleUpdateSettings({
         spreadsheetId: info.spreadsheetId,
         spreadsheetTitle: info.spreadsheetTitle,
-        sheetName: targetTab,
+        sheetName: MONTHLY_SHEET_MODE,
       });
       setStatusMessage({
         type: 'success',
-        text: `Terhubung ke "${info.spreadsheetTitle}" (Tab: ${targetTab}).`,
+        text: `Terhubung ke "${info.spreadsheetTitle}" (Mode sheet per bulan aktif: ${monthlyTab}).`,
       });
       return info;
     } catch (err) {
@@ -719,7 +722,7 @@ export default function App() {
     try {
       await handleUpdateSettings({
         appsScriptUrl: url,
-        sheetName: sheetName || 'Log Harian Cleaning',
+        sheetName: sheetName || MONTHLY_SHEET_MODE,
       });
       const res = await testAppsScriptConnection(url);
       setStatusMessage({
@@ -758,16 +761,20 @@ export default function App() {
 
       setBusyAction('createSheet');
       try {
-        const info = await createDailyLogSpreadsheet(token, action.title);
+        const info = await createDailyLogSpreadsheet(
+          token,
+          action.title,
+          meta.dateStr
+        );
         setAvailableTabs(info.sheetNames);
         await handleUpdateSettings({
           spreadsheetId: info.spreadsheetId,
           spreadsheetTitle: info.spreadsheetTitle,
-          sheetName: info.sheetNames[0] ?? 'Log Harian Cleaning',
+          sheetName: MONTHLY_SHEET_MODE,
         });
         setStatusMessage({
           type: 'success',
-          text: `Spreadsheet baru "${info.spreadsheetTitle}" berhasil dibuat dan terhubung.`,
+          text: `Spreadsheet baru "${info.spreadsheetTitle}" berhasil dibuat dengan tab bulanan "${info.sheetNames[0]}".`,
         });
       } catch (err) {
         if (err instanceof SheetsAuthExpiredError) {
@@ -800,7 +807,7 @@ export default function App() {
             settings.appsScriptUrl,
             meta,
             entries,
-            settings.sheetName || 'Log Harian Cleaning'
+            settings.sheetName
           );
 
           const nowIso = new Date().toISOString();
@@ -822,7 +829,7 @@ export default function App() {
 
           setStatusMessage({
             type: 'success',
-            text: `${result.appendedRows} baris log harian berhasil dikirim ke Google Sheets via Apps Script (Tab: ${settings.sheetName || 'Log Harian Cleaning'}).`,
+            text: `${result.appendedRows} baris log harian berhasil dikirim ke Google Sheets via Apps Script (Sheet: ${result.sheetName}).`,
           });
         } catch (err) {
           setStatusMessage({
@@ -861,10 +868,11 @@ export default function App() {
         const result = await appendDailyLogToSheets(
           token,
           settings.spreadsheetId,
-          settings.sheetName || 'Log Harian Cleaning',
+          settings.sheetName,
           meta,
           entries
         );
+        setAvailableTabs(result.sheetNames);
 
         const nowIso = new Date().toISOString();
         setMeta((prev) => ({
@@ -885,7 +893,7 @@ export default function App() {
 
         setStatusMessage({
           type: 'success',
-          text: `${result.appendedRows} baris log harian berhasil ditambahkan ke "${settings.spreadsheetTitle}" (${result.updatedRange}).`,
+          text: `${result.appendedRows} baris log harian berhasil ditambahkan ke "${settings.spreadsheetTitle}" (Sheet: ${result.sheetName}).`,
         });
       } catch (err) {
         if (err instanceof SheetsAuthExpiredError) {
@@ -1154,10 +1162,13 @@ export default function App() {
       return {
         title: 'Konfirmasi Buat Spreadsheet Baru',
         description:
-          'Aplikasi akan membuat file Google Sheets baru di akun Google Anda untuk menyimpan log harian pengerjaan pesawat.',
+          'Aplikasi akan membuat file Google Sheets baru di akun Google Anda dengan tab otomatis per bulan.',
         details: [
           { label: 'Judul File', value: pendingConfirm.title },
-          { label: 'Tab Awal', value: 'Log Harian Cleaning' },
+          {
+            label: 'Tab Awal',
+            value: `${getMonthlySheetName(meta.dateStr)} (Otomatis per bulan)`,
+          },
           { label: 'Kolom Header', value: '13 Kolom Standar' },
         ],
         confirmLabel: 'Buat Spreadsheet',
@@ -1168,11 +1179,16 @@ export default function App() {
       const qgCount = entries.filter((e) => e.airline === 'Citilink').length;
       const gaCount = entries.filter((e) => e.airline === 'Garuda').length;
       const isAppsScript = pendingConfirm.mode === 'appsScript';
+      const targetTab = resolveTargetSheetName(meta.dateStr, settings.sheetName);
+      const isAutoMonthly =
+        !settings.sheetName ||
+        settings.sheetName === MONTHLY_SHEET_MODE ||
+        settings.sheetName === 'Log Harian Cleaning';
       return {
         title: 'Konfirmasi Simpan Log ke Google Sheets',
         description: isAppsScript
-          ? 'Baris pengerjaan pesawat berikut akan dikirim langsung ke Web App Google Apps Script Anda untuk ditambahkan ke Google Sheets.'
-          : 'Baris pengerjaan pesawat berikut akan ditambahkan ke bagian bawah spreadsheet Google Sheets Anda.',
+          ? 'Baris pengerjaan pesawat berikut akan dikirim langsung ke Web App Google Apps Script Anda untuk ditambahkan ke tab bulanan Google Sheets.'
+          : 'Baris pengerjaan pesawat berikut akan ditambahkan ke tab bulanan spreadsheet Google Sheets Anda (tab baru dibuat otomatis jika belum ada).',
         details: [
           {
             label: isAppsScript ? 'Metode Kirim' : 'Spreadsheet',
@@ -1180,7 +1196,10 @@ export default function App() {
               ? 'Google Apps Script Web App (Tanpa Login)'
               : settings.spreadsheetTitle || settings.spreadsheetId,
           },
-          { label: 'Tab Sheet', value: settings.sheetName || 'Log Harian Cleaning' },
+          {
+            label: 'Tab Sheet',
+            value: isAutoMonthly ? `${targetTab} (Per Bulan)` : targetTab,
+          },
           { label: 'Tanggal Shift', value: formatIndonesianDate(meta.dateStr) },
           {
             label: 'Jumlah Baris',
@@ -1794,6 +1813,7 @@ export default function App() {
               isSignedIn={Boolean(user)}
               hasSheetsToken={hasSheetsToken}
               userEmail={user?.email ?? null}
+              activeDateStr={meta.dateStr}
               settings={settings}
               availableTabs={availableTabs}
               busyAction={busyAction}

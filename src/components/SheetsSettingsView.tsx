@@ -14,8 +14,11 @@ import {
 import { GreetingType, UserSettings } from '../types';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import {
+  getMonthlySheetName,
   isValidAppsScriptUrl,
+  MONTHLY_SHEET_MODE,
   parseSpreadsheetId,
+  resolveTargetSheetName,
   SpreadsheetInfo,
 } from '../lib/googleSheets';
 
@@ -23,6 +26,7 @@ interface SheetsSettingsViewProps {
   isSignedIn: boolean;
   hasSheetsToken: boolean;
   userEmail: string | null;
+  activeDateStr: string;
   settings: UserSettings;
   availableTabs: string[];
   busyAction: string | null;
@@ -41,6 +45,7 @@ export const SheetsSettingsView: React.FC<SheetsSettingsViewProps> = ({
   isSignedIn,
   hasSheetsToken,
   userEmail,
+  activeDateStr,
   settings,
   availableTabs,
   busyAction,
@@ -56,8 +61,12 @@ export const SheetsSettingsView: React.FC<SheetsSettingsViewProps> = ({
 }) => {
   const [sheetUrlInput, setSheetUrlInput] = useState(settings.spreadsheetId);
   const [appsScriptInput, setAppsScriptInput] = useState(settings.appsScriptUrl);
+  const isAutoMonthly =
+    !settings.sheetName ||
+    settings.sheetName === MONTHLY_SHEET_MODE ||
+    settings.sheetName === 'Log Harian Cleaning';
   const [appsScriptTabInput, setAppsScriptTabInput] = useState(
-    settings.sheetName || 'Log Harian Cleaning'
+    isAutoMonthly ? '' : settings.sheetName
   );
   const [newSheetTitle, setNewSheetTitle] = useState(
     'Log Harian Aircraft Cleaning - PT. GDPS Sta. PLM'
@@ -68,12 +77,19 @@ export const SheetsSettingsView: React.FC<SheetsSettingsViewProps> = ({
   }, [settings.appsScriptUrl]);
 
   useEffect(() => {
-    if (settings.sheetName) {
-      setAppsScriptTabInput(settings.sheetName);
-    }
+    const autoMode =
+      !settings.sheetName ||
+      settings.sheetName === MONTHLY_SHEET_MODE ||
+      settings.sheetName === 'Log Harian Cleaning';
+    setAppsScriptTabInput(autoMode ? '' : settings.sheetName);
   }, [settings.sheetName]);
 
   const appsScriptConnected = isValidAppsScriptUrl(settings.appsScriptUrl);
+  const monthlyTabPreview = getMonthlySheetName(activeDateStr);
+  const effectiveTabName = resolveTargetSheetName(
+    activeDateStr,
+    settings.sheetName
+  );
 
   const handleConnect = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -86,16 +102,18 @@ export const SheetsSettingsView: React.FC<SheetsSettingsViewProps> = ({
     e.preventDefault();
     await onSaveAndTestAppsScript(
       appsScriptInput.trim(),
-      appsScriptTabInput.trim() || 'Log Harian Cleaning'
+      appsScriptTabInput.trim() || MONTHLY_SHEET_MODE
     );
   };
 
-  const tabOptions =
-    availableTabs.length > 0
-      ? availableTabs
-      : settings.sheetName
-        ? [settings.sheetName]
-        : [];
+  const tabOptions = Array.from(
+    new Set(
+      [
+        ...availableTabs,
+        ...(!isAutoMonthly && settings.sheetName ? [settings.sheetName] : []),
+      ].filter(Boolean)
+    )
+  );
 
   return (
     <div className="space-y-6 max-w-4xl">
@@ -138,7 +156,11 @@ export const SheetsSettingsView: React.FC<SheetsSettingsViewProps> = ({
                   {settings.appsScriptUrl}
                 </p>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Tab tujuan: <span className="font-semibold">{settings.sheetName || 'Log Harian Cleaning'}</span>
+                  Tab tujuan:{' '}
+                  <span className="font-semibold text-slate-700 dark:text-slate-200">
+                    {effectiveTabName}
+                  </span>{' '}
+                  {isAutoMonthly ? '(Otomatis per bulan)' : '(Tab kustom)'}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -192,14 +214,14 @@ export const SheetsSettingsView: React.FC<SheetsSettingsViewProps> = ({
                   htmlFor="apps-script-tab-input"
                   className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
                 >
-                  Nama Tab Sheet
+                  Mode Sheet (Kosongkan = Per Bulan)
                 </label>
                 <input
                   id="apps-script-tab-input"
                   type="text"
                   value={appsScriptTabInput}
                   onChange={(e) => setAppsScriptTabInput(e.target.value)}
-                  placeholder="Log Harian Cleaning"
+                  placeholder={`Otomatis: ${monthlyTabPreview}`}
                   className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D141F] px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500/30"
                 />
               </div>
@@ -292,7 +314,8 @@ export const SheetsSettingsView: React.FC<SheetsSettingsViewProps> = ({
                       {settings.spreadsheetTitle || 'Spreadsheet Log Harian'}
                     </p>
                     <p className="text-xs text-slate-500 dark:text-slate-400 font-mono truncate">
-                      ID: {settings.spreadsheetId} · Tab: {settings.sheetName || '-'}
+                      ID: {settings.spreadsheetId} · Tab: {effectiveTabName}
+                      {isAutoMonthly ? ' (Per Bulan)' : ''}
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -381,27 +404,33 @@ export const SheetsSettingsView: React.FC<SheetsSettingsViewProps> = ({
                 </form>
               </div>
 
-              {/* Dynamic Sheet Tab Selector */}
-              {tabOptions.length > 0 && (
-                <div className="pt-3 border-t border-slate-200 dark:border-slate-800 max-w-sm">
+              {/* Dynamic Sheet Tab Selector (Defaults to Auto-Monthly Tab) */}
+              {settings.spreadsheetId && (
+                <div className="pt-3 border-t border-slate-200 dark:border-slate-800 max-w-md space-y-1.5">
                   <label
                     htmlFor="sheet-tab-select"
-                    className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
+                    className="block text-xs font-medium text-slate-600 dark:text-slate-400"
                   >
-                    Tab Sheet Tujuan
+                    Mode Tab Sheet Tujuan
                   </label>
                   <select
                     id="sheet-tab-select"
-                    value={settings.sheetName}
+                    value={isAutoMonthly ? MONTHLY_SHEET_MODE : settings.sheetName}
                     onChange={(e) => onUpdateSettings({ sheetName: e.target.value })}
                     className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0D141F] px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-sky-500/30"
                   >
+                    <option value={MONTHLY_SHEET_MODE}>
+                      Otomatis Per Bulan ({monthlyTabPreview})
+                    </option>
                     {tabOptions.map((tab) => (
                       <option key={tab} value={tab}>
-                        {tab}
+                        Tab Tetap: {tab}
                       </option>
                     ))}
                   </select>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Mode otomatis akan membuat tab baru setiap pergantian bulan (mis. {monthlyTabPreview}) lengkap dengan header kolom.
+                  </p>
                 </div>
               )}
             </div>

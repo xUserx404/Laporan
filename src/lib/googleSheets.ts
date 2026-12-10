@@ -4,6 +4,59 @@ import { formatIndonesianDate } from './templates';
 
 const SHEETS_API_BASE = 'https://sheets.googleapis.com/v4/spreadsheets';
 
+export const MONTHLY_SHEET_MODE = 'AUTO_MONTHLY';
+
+const INDONESIAN_MONTHS = [
+  'Januari',
+  'Februari',
+  'Maret',
+  'April',
+  'Mei',
+  'Juni',
+  'Juli',
+  'Agustus',
+  'September',
+  'Oktober',
+  'November',
+  'Desember',
+];
+
+/**
+ * Generates an Indonesian monthly Google Sheets tab name from an ISO date (YYYY-MM-DD),
+ * e.g. "2026-12-10" -> "Desember 2026".
+ */
+export function getMonthlySheetName(dateStr?: string): string {
+  const match = /^(\d{4})-(\d{2})-\d{2}$/.exec((dateStr || '').trim());
+  if (match) {
+    const year = Number(match[1]);
+    const monthIndex = Number(match[2]) - 1;
+    if (monthIndex >= 0 && monthIndex < 12) {
+      return `${INDONESIAN_MONTHS[monthIndex]} ${year}`;
+    }
+  }
+  const now = new Date();
+  return `${INDONESIAN_MONTHS[now.getMonth()]} ${now.getFullYear()}`;
+}
+
+/**
+ * Resolves the actual Google Sheets tab name to write to.
+ * Defaults to automatic monthly tabs (e.g. "Desember 2026") unless a custom fixed tab is selected.
+ */
+export function resolveTargetSheetName(
+  dateStr: string,
+  configuredSheetName?: string
+): string {
+  const trimmed = (configuredSheetName || '').trim();
+  if (
+    !trimmed ||
+    trimmed === MONTHLY_SHEET_MODE ||
+    trimmed === 'Log Harian Cleaning'
+  ) {
+    return getMonthlySheetName(dateStr);
+  }
+  return trimmed;
+}
+
 export const LOG_SHEET_HEADERS = [
   'Tanggal (ISO)',
   'Hari & Tanggal',
@@ -100,13 +153,56 @@ export async function fetchSpreadsheetMetadata(
 }
 
 /**
- * Creates a brand-new formatted Google Spreadsheet dedicated to GDPS PLM daily cleaning logs.
+ * Ensures a sheet tab with the given title exists inside the spreadsheet;
+ * creates it automatically (with frozen header row) if missing.
+ */
+async function ensureSheetTabExists(
+  accessToken: string,
+  spreadsheetId: string,
+  targetTabTitle: string
+): Promise<string[]> {
+  const info = await fetchSpreadsheetMetadata(accessToken, spreadsheetId);
+  if (info.sheetNames.includes(targetTabTitle)) {
+    return info.sheetNames;
+  }
+
+  const batchRes = await fetch(
+    `${SHEETS_API_BASE}/${encodeURIComponent(spreadsheetId)}:batchUpdate`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        requests: [
+          {
+            addSheet: {
+              properties: {
+                title: targetTabTitle,
+                gridProperties: {
+                  frozenRowCount: 1,
+                },
+              },
+            },
+          },
+        ],
+      }),
+    }
+  );
+  await handleSheetsResponse(batchRes);
+  return [...info.sheetNames, targetTabTitle];
+}
+
+/**
+ * Creates a brand-new formatted Google Spreadsheet dedicated to GDPS PLM monthly cleaning logs.
  */
 export async function createDailyLogSpreadsheet(
   accessToken: string,
-  title = 'Log Harian Aircraft Cleaning - PT. GDPS Sta. PLM'
+  title = 'Log Harian Aircraft Cleaning - PT. GDPS Sta. PLM',
+  initialDateStr?: string
 ): Promise<SpreadsheetInfo> {
-  const defaultTabName = 'Log Harian Cleaning';
+  const defaultTabName = getMonthlySheetName(initialDateStr);
   const createRes = await fetch(SHEETS_API_BASE, {
     method: 'POST',
     headers: {
@@ -133,7 +229,7 @@ export async function createDailyLogSpreadsheet(
 
   // Populate header row
   await fetch(
-    `${SHEETS_API_BASE}/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(`'${defaultTabName}'!A1:M1`)}?valueInputOption=USER_ENTERED`,
+    `${SHEETS_API_BASE}/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(`'${defaultTabName.replace(/'/g, "''")}'!A1:M1`)}?valueInputOption=USER_ENTERED`,
     {
       method: 'PUT',
       headers: {
@@ -141,7 +237,7 @@ export async function createDailyLogSpreadsheet(
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        range: `'${defaultTabName}'!A1:M1`,
+        range: `'${defaultTabName.replace(/'/g, "''")}'!A1:M1`,
         majorDimension: 'ROWS',
         values: [LOG_SHEET_HEADERS],
       }),
@@ -159,8 +255,8 @@ export async function createDailyLogSpreadsheet(
 }
 
 /**
- * Appends daily aircraft cleaning entries to the selected Google Sheets tab.
- * Automatically inserts column headers if the sheet is currently empty.
+ * Appends daily aircraft cleaning entries to the monthly (or configured) Google Sheets tab.
+ * Automatically creates the monthly tab if it doesn't exist yet and inserts headers if empty.
  */
 export async function appendDailyLogToSheets(
   accessToken: string,
@@ -168,8 +264,19 @@ export async function appendDailyLogToSheets(
   sheetName: string,
   meta: DailyReportMeta,
   entries: AircraftEntry[]
-): Promise<{ appendedRows: number; updatedRange: string }> {
-  const escapedTab = `'${sheetName.replace(/'/g, "''")}'`;
+): Promise<{
+  appendedRows: number;
+  updatedRange: string;
+  sheetName: string;
+  sheetNames: string[];
+}> {
+  const targetTab = resolveTargetSheetName(meta.dateStr, sheetName);
+  const sheetNames = await ensureSheetTabExists(
+    accessToken,
+    spreadsheetId,
+    targetTab
+  );
+  const escapedTab = `'${targetTab.replace(/'/g, "''")}'`;
 
   // Check if header row already exists
   const checkRes = await fetch(
@@ -229,7 +336,9 @@ export async function appendDailyLogToSheets(
   const appendData = await handleSheetsResponse(appendRes);
   return {
     appendedRows: dataRows.length,
-    updatedRange: appendData?.updates?.updatedRange ?? sheetName,
+    updatedRange: appendData?.updates?.updatedRange ?? targetTab,
+    sheetName: targetTab,
+    sheetNames,
   };
 }
 
@@ -424,7 +533,7 @@ export async function appendDailyLogViaAppsScript(
   meta: DailyReportMeta,
   entries: AircraftEntry[],
   sheetName?: string
-): Promise<{ appendedRows: number }> {
+): Promise<{ appendedRows: number; sheetName: string }> {
   const url = appsScriptUrl.trim();
   if (!isValidAppsScriptUrl(url)) {
     throw new Error(
@@ -437,6 +546,8 @@ export async function appendDailyLogViaAppsScript(
       'URL Web App berakhiran "/dev" tidak dapat dipakai langsung. Ganti dengan URL deployment berakhiran "/exec".'
     );
   }
+
+  const targetTab = resolveTargetSheetName(meta.dateStr, sheetName);
 
   const orderedEntries = [...entries]
     .sort((a, b) => a.sortOrder - b.sortOrder)
@@ -459,7 +570,7 @@ export async function appendDailyLogViaAppsScript(
     teamHeader: meta.teamHeader,
     companyName: meta.companyName,
     stationCode: meta.stationCode,
-    sheetName: sheetName?.trim() || 'Log Harian Cleaning',
+    sheetName: targetTab,
     entries: orderedEntries,
   });
 
@@ -471,7 +582,13 @@ export async function appendDailyLogViaAppsScript(
     );
   }
 
-  let data: { ok?: boolean; appendedRows?: number; error?: string; errors?: string[] };
+  let data: {
+    ok?: boolean;
+    appendedRows?: number;
+    sheetName?: string;
+    error?: string;
+    errors?: string[];
+  };
   try {
     data = JSON.parse(text);
   } catch {
@@ -491,5 +608,6 @@ export async function appendDailyLogViaAppsScript(
 
   return {
     appendedRows: Number(data.appendedRows ?? orderedEntries.length),
+    sheetName: data.sheetName || targetTab,
   };
 }

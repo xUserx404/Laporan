@@ -10,7 +10,10 @@ export function generateGoogleAppsScript(
   meta: DailyReportMeta
 ): string {
   const sheetId = settings.spreadsheetId || 'GANTI_DENGAN_SPREADSHEET_ID_ANDA';
-  const sheetTab = settings.sheetName || 'Log Harian Cleaning';
+  const sheetTab =
+    settings.sheetName && settings.sheetName !== 'Log Harian Cleaning'
+      ? settings.sheetName
+      : 'AUTO_MONTHLY';
 
   return `/**
  * GDPS PLM Aircraft Cleaning Report Bot — Google Apps Script Backend (Code.gs)
@@ -48,6 +51,15 @@ function formatIndonesianDate(isoDate) {
   if (parts.length !== 3) return isoDate;
   const d = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2], 12, 0, 0));
   return INDONESIAN_DAYS[d.getUTCDay()] + ', ' + parts[2] + ' ' + INDONESIAN_MONTHS[parts[1] - 1] + ' ' + parts[0];
+}
+
+function getMonthlySheetName(isoDate) {
+  const parts = String(isoDate || '').split('-').map(Number);
+  if (parts.length === 3 && parts[1] >= 1 && parts[1] <= 12) {
+    return INDONESIAN_MONTHS[parts[1] - 1] + ' ' + parts[0];
+  }
+  const now = new Date();
+  return INDONESIAN_MONTHS[now.getMonth()] + ' ' + now.getFullYear();
 }
 
 function interpolate(tpl, vars) {
@@ -145,10 +157,17 @@ function appendToSpreadsheet(payload) {
   if (!ss) {
     throw new Error('Spreadsheet aktif tidak ditemukan. Jalankan script ini dari dalam Google Sheets (Extensions -> Apps Script) atau isi CONFIG.SPREADSHEET_ID.');
   }
-  const targetSheetName = (payload.sheetName && String(payload.sheetName).trim()) || CONFIG.SHEET_NAME;
+  const requestedSheet = payload.sheetName ? String(payload.sheetName).trim() : '';
+  const targetSheetName =
+    requestedSheet && requestedSheet !== 'AUTO_MONTHLY' && requestedSheet !== 'Log Harian Cleaning'
+      ? requestedSheet
+      : CONFIG.SHEET_NAME && CONFIG.SHEET_NAME !== 'AUTO_MONTHLY' && CONFIG.SHEET_NAME !== 'Log Harian Cleaning'
+        ? CONFIG.SHEET_NAME
+        : getMonthlySheetName(payload.dateStr);
   let sheet = ss.getSheetByName(targetSheetName);
   if (!sheet) {
     sheet = ss.insertSheet(targetSheetName);
+    sheet.setFrozenRows(1);
   }
   if (sheet.getLastRow() === 0) {
     sheet.appendRow([
@@ -156,6 +175,7 @@ function appendToSpreadsheet(payload) {
       'Parking Stand', 'Job', 'Vacuum', 'Start Time (WIB)', 'Finish Time (WIB)',
       'Status', 'Recap Status', 'Waktu Dicatat'
     ]);
+    sheet.setFrozenRows(1);
   }
   const dateLabel = formatIndonesianDate(payload.dateStr);
   const nowStr = Utilities.formatDate(new Date(), 'Asia/Jakarta', 'yyyy-MM-dd HH:mm:ss');
@@ -179,7 +199,7 @@ function appendToSpreadsheet(payload) {
   if (rows.length > 0) {
     sheet.getRange(sheet.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows);
   }
-  return rows.length;
+  return { appendedRows: rows.length, sheetName: targetSheetName };
 }
 
 function doGet() {
@@ -198,10 +218,11 @@ function doPost(e) {
         .setMimeType(ContentService.MimeType.JSON);
     }
     const reports = generateReports(payload);
-    const appendedRows = appendToSpreadsheet(payload);
+    const writeResult = appendToSpreadsheet(payload);
     return ContentService.createTextOutput(JSON.stringify({
       ok: true,
-      appendedRows: appendedRows,
+      appendedRows: writeResult.appendedRows,
+      sheetName: writeResult.sheetName,
       reports: reports
     })).setMimeType(ContentService.MimeType.JSON);
   } catch (err) {
@@ -224,7 +245,10 @@ export function generatePythonScript(
   meta: DailyReportMeta
 ): string {
   const sheetId = settings.spreadsheetId || 'GANTI_DENGAN_SPREADSHEET_ID_ANDA';
-  const sheetTab = settings.sheetName || 'Log Harian Cleaning';
+  const sheetTab =
+    settings.sheetName && settings.sheetName !== 'Log Harian Cleaning'
+      ? settings.sheetName
+      : 'AUTO_MONTHLY';
 
   return `"""
 GDPS PLM Aircraft Cleaning Report Bot — Python Backend Script (report_bot.py)
@@ -363,6 +387,11 @@ def build_reports(
     }
 
 
+def get_monthly_sheet_name(iso_date: str) -> str:
+    dt = datetime.strptime(iso_date, "%Y-%m-%d")
+    return f"{INDONESIAN_MONTHS[dt.month - 1]} {dt.year}"
+
+
 def save_to_google_sheets(
     date_str: str,
     entries: List[Dict[str, str]],
@@ -373,10 +402,17 @@ def save_to_google_sheets(
     client = gspread.authorize(creds)
     spreadsheet = client.open_by_key(SPREADSHEET_ID)
 
+    target_sheet = (
+        get_monthly_sheet_name(date_str)
+        if not SHEET_NAME or SHEET_NAME in ("AUTO_MONTHLY", "Log Harian Cleaning")
+        else SHEET_NAME
+    )
+
     try:
-        worksheet = spreadsheet.worksheet(SHEET_NAME)
+        worksheet = spreadsheet.worksheet(target_sheet)
     except gspread.WorksheetNotFound:
-        worksheet = spreadsheet.add_worksheet(title=SHEET_NAME, rows=1000, cols=13)
+        worksheet = spreadsheet.add_worksheet(title=target_sheet, rows=1000, cols=13)
+        worksheet.freeze(rows=1)
 
     if not worksheet.row_values(1):
         worksheet.append_row([
