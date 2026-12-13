@@ -63,8 +63,9 @@ function getMonthlySheetName(isoDate) {
 }
 
 function interpolate(tpl, vars) {
-  return tpl.replace(/\\{\\{(\\w+)\\}\\}/g, function (match, key) {
-    return Object.prototype.hasOwnProperty.call(vars, key) ? vars[key] : match;
+  const safeVars = vars || {};
+  return String(tpl || '').replace(/\\{\\{(\\w+)\\}\\}/g, function (match, key) {
+    return Object.prototype.hasOwnProperty.call(safeVars, key) ? safeVars[key] : match;
   });
 }
 
@@ -482,3 +483,217 @@ if __name__ == "__main__":
         print(output["cleaning_report"])
 `;
 }
+
+/**
+ * Generates a standalone, zero-dependency Rust source file (main.rs)
+ * synchronized with the user's active templates & station configuration.
+ * Can be compiled directly with `rustc main.rs` or run via the full Cargo project in `/rust/`.
+ */
+export function generateRustScript(
+  templates: CustomTemplates,
+  settings: UserSettings,
+  meta: DailyReportMeta
+): string {
+  const rustStr = (s: string) => JSON.stringify(s);
+  const sheetTab =
+    settings.sheetName && settings.sheetName !== 'Log Harian Cleaning'
+      ? settings.sheetName
+      : 'AUTO_MONTHLY';
+  const appsScriptUrl = settings.appsScriptUrl || '';
+
+  return `//! GDPS PLM Aircraft Cleaning Report Bot — Standalone Rust (main.rs)
+//! ------------------------------------------------------------------
+//! Kompilasi & Jalankan (tanpa crate eksternal):
+//!     rustc -O main.rs -o gdps_bot && ./gdps_bot
+//!
+//! Proyek Rust modular lengkap (CLI + JSON Storage + HTTP API + Cargo Tests)
+//! juga tersedia di folder \`rust/\`:
+//!     cd rust && cargo test && cargo run -- demo
+
+use std::collections::{HashMap, HashSet};
+use std::process::Command;
+
+const TEAM_HEADER: &str = ${rustStr(meta.teamHeader)};
+const COMPANY_NAME: &str = ${rustStr(meta.companyName)};
+const STATION_CODE: &str = ${rustStr(meta.stationCode)};
+const SHEET_MODE: &str = ${rustStr(sheetTab)};
+const APPS_SCRIPT_URL: &str = ${rustStr(appsScriptUrl)};
+
+const START_TEMPLATE: &str = ${rustStr(templates.startTemplate)};
+const FINISH_TEMPLATE: &str = ${rustStr(templates.finishTemplate)};
+const CLEANING_HEADER_TEMPLATE: &str = ${rustStr(templates.cleaningHeaderTemplate)};
+const CLEANING_GROUP_TEMPLATE: &str = ${rustStr(templates.cleaningGroupTemplate)};
+const CLEANING_ITEM_TEMPLATE: &str = ${rustStr(templates.cleaningItemTemplate)};
+const CLEANING_FOOTER_TEMPLATE: &str = ${rustStr(templates.cleaningFooterTemplate)};
+
+const DAYS: [&str; 7] = ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
+const MONTHS: [&str; 12] = [
+    "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+    "Juli", "Agustus", "September", "Oktober", "November", "Desember",
+];
+
+#[derive(Debug, Clone)]
+struct AircraftEntry {
+    airline: &'static str,
+    ac_reg: &'static str,
+    flight: &'static str,
+    parking_stand: &'static str,
+    job: &'static str,
+    vacuum: &'static str,
+    start_time: &'static str,
+    finish_time: &'static str,
+    status: &'static str,
+    recap_status: &'static str,
+}
+
+fn parse_iso(date_str: &str) -> Option<(i32, u32, u32)> {
+    let p: Vec<&str> = date_str.trim().split('-').collect();
+    if p.len() != 3 { return None; }
+    let y: i32 = p[0].parse().ok()?;
+    let m: u32 = p[1].parse().ok()?;
+    let d: u32 = p[2].parse().ok()?;
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) { return None; }
+    Some((y, m, d))
+}
+
+fn format_indonesian_date(date_str: &str) -> String {
+    let Some((y, m, d)) = parse_iso(date_str) else {
+        return date_str.to_string();
+    };
+    const T: [i32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
+    let adj_y = if m < 3 { y - 1 } else { y };
+    let dow = ((adj_y + adj_y / 4 - adj_y / 100 + adj_y / 400 + T[(m - 1) as usize] + d as i32) % 7).rem_euclid(7) as usize;
+    format!("{}, {} {} {}", DAYS[dow], d, MONTHS[(m - 1) as usize], y)
+}
+
+fn get_monthly_sheet_name(date_str: &str) -> String {
+    if SHEET_MODE != "AUTO_MONTHLY" && !SHEET_MODE.is_empty() {
+        return SHEET_MODE.to_string();
+    }
+    let Some((y, m, _)) = parse_iso(date_str) else {
+        return "Daily_Log".to_string();
+    };
+    format!("{} {}", MONTHS[(m - 1) as usize], y)
+}
+
+fn interpolate(tpl: &str, vars: &HashMap<&str, String>) -> String {
+    let mut out = tpl.to_string();
+    for (k, v) in vars {
+        out = out.replace(&format!("{{{{{}}}}}", k), v);
+    }
+    out
+}
+
+fn validate_entries(entries: &[AircraftEntry]) -> Vec<String> {
+    let mut errors = Vec::new();
+    let mut seen = HashSet::new();
+    for (i, e) in entries.iter().enumerate() {
+        let row = i + 1;
+        let reg = e.ac_reg.trim().to_uppercase();
+        if reg.is_empty() {
+            errors.push(format!("Baris #{}: A/C Reg wajib diisi.", row));
+        } else if !seen.insert(format!("{}|{}", reg, e.flight.trim().to_uppercase())) {
+            errors.push(format!("Baris #{}: Duplikat A/C Reg & Flight ({} / {}).", row, reg, e.flight));
+        }
+        if e.flight.trim().is_empty() { errors.push(format!("Baris #{}: Flight wajib diisi.", row)); }
+        if e.parking_stand.trim().is_empty() { errors.push(format!("Baris #{}: Parking Stand wajib diisi.", row)); }
+        if e.start_time.trim().is_empty() { errors.push(format!("Baris #{}: Start Time wajib diisi.", row)); }
+    }
+    errors
+}
+
+fn generate_cleaning_report(date_str: &str, entries: &[AircraftEntry]) -> String {
+    let date_label = format_indonesian_date(date_str);
+    let mut hdr = HashMap::new();
+    hdr.insert("date", date_label.clone());
+    hdr.insert("companyName", COMPANY_NAME.to_string());
+    hdr.insert("stationCode", STATION_CODE.to_string());
+
+    let mut grouped: HashMap<&str, Vec<&AircraftEntry>> = HashMap::new();
+    for e in entries {
+        grouped.entry(e.job).or_default().push(e);
+    }
+
+    let mut ordered: Vec<&str> = Vec::new();
+    for prio in ["Daily Interior Cleaning", "Interior Cleaning"] {
+        if grouped.contains_key(prio) { ordered.push(prio); }
+    }
+    for e in entries {
+        if !ordered.contains(&e.job) { ordered.push(e.job); }
+    }
+
+    let mut blocks = vec![interpolate(CLEANING_HEADER_TEMPLATE, &hdr)];
+    for job in ordered {
+        let mut gvars = HashMap::new();
+        gvars.insert("job", job.to_string());
+        gvars.insert("date", date_label.clone());
+        let mut lines = vec![interpolate(CLEANING_GROUP_TEMPLATE, &gvars)];
+        for (idx, item) in grouped[job].iter().enumerate() {
+            let mut iv = HashMap::new();
+            iv.insert("index", (idx + 1).to_string());
+            iv.insert("acReg", item.ac_reg.to_string());
+            iv.insert("flight", item.flight.to_string());
+            iv.insert("startTime", item.start_time.to_string());
+            iv.insert("finishTime", item.finish_time.to_string());
+            iv.insert("recapStatus", item.recap_status.to_string());
+            lines.push(interpolate(CLEANING_ITEM_TEMPLATE, &iv));
+        }
+        blocks.push(lines.join("\\n"));
+    }
+    blocks.push(interpolate(CLEANING_FOOTER_TEMPLATE, &hdr));
+    blocks.join("\\n\\n")
+}
+
+fn main() {
+    let date_str = ${rustStr(meta.dateStr || '2026-12-01')};
+    let greeting = ${rustStr(meta.greeting)};
+    let entries = vec![
+        AircraftEntry {
+            airline: "Citilink", ac_reg: "PK-GLR", flight: "QG 998", parking_stand: "2",
+            job: "Daily Interior Cleaning", vacuum: "Dry Vacuuming",
+            start_time: "22:30", finish_time: "23:45", status: "COMPLETED", recap_status: "Closed",
+        },
+        AircraftEntry {
+            airline: "Garuda", ac_reg: "PK-GUH", flight: "GA 118", parking_stand: "5",
+            job: "Interior Cleaning", vacuum: "Dry Vacuuming",
+            start_time: "21:40", finish_time: "22:25", status: "COMPLETED", recap_status: "Closed",
+        },
+    ];
+
+    let errors = validate_entries(&entries);
+    if !errors.is_empty() {
+        eprintln!("Validasi gagal: {:?}", errors);
+        std::process::exit(1);
+    }
+
+    let date_label = format_indonesian_date(date_str);
+    println!("Tab Google Sheets Bulanan: {}", get_monthly_sheet_name(date_str));
+    for e in &entries {
+        let mut vars = HashMap::new();
+        vars.insert("date", date_label.clone());
+        vars.insert("greeting", greeting.to_string());
+        vars.insert("teamHeader", TEAM_HEADER.to_string());
+        vars.insert("companyName", COMPANY_NAME.to_string());
+        vars.insert("stationCode", STATION_CODE.to_string());
+        vars.insert("airline", e.airline.to_string());
+        vars.insert("acReg", e.ac_reg.to_string());
+        vars.insert("flight", e.flight.to_string());
+        vars.insert("parkingStand", e.parking_stand.to_string());
+        vars.insert("job", e.job.to_string());
+        vars.insert("vacuum", e.vacuum.to_string());
+        vars.insert("startTime", e.start_time.to_string());
+        vars.insert("finishTime", e.finish_time.to_string());
+        vars.insert("status", e.status.to_string());
+        println!("\\n=== START REPORT ({}) ===\\n{}", e.ac_reg, interpolate(START_TEMPLATE, &vars));
+        println!("\\n=== FINISH REPORT ({}) ===\\n{}", e.ac_reg, interpolate(FINISH_TEMPLATE, &vars));
+    }
+
+    println!("\\n=== CLEANING REPORT ===\\n{}", generate_cleaning_report(date_str, &entries));
+
+    if !APPS_SCRIPT_URL.is_empty() {
+        let _ = Command::new("curl").args(["-sS", "-L", APPS_SCRIPT_URL]).status();
+    }
+}
+`;
+}
+

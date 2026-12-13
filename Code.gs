@@ -54,8 +54,9 @@ function getMonthlySheetName(isoDate) {
 }
 
 function interpolate(tpl, vars) {
-  return tpl.replace(/\{\{(\w+)\}\}/g, function (match, key) {
-    return Object.prototype.hasOwnProperty.call(vars, key) ? vars[key] : match;
+  const safeVars = vars || {};
+  return String(tpl || '').replace(/\{\{(\w+)\}\}/g, function (match, key) {
+    return Object.prototype.hasOwnProperty.call(safeVars, key) ? safeVars[key] : match;
   });
 }
 

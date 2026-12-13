@@ -4,6 +4,7 @@ import { CustomTemplates, DailyReportMeta, UserSettings } from '../types';
 import {
   generateGoogleAppsScript,
   generatePythonScript,
+  generateRustScript,
 } from '../lib/scriptGenerators';
 
 interface ScriptExportViewProps {
@@ -34,7 +35,7 @@ export const ScriptExportView: React.FC<ScriptExportViewProps> = ({
   settings,
   meta,
 }) => {
-  const [lang, setLang] = useState<'gas' | 'python' | 'android'>('gas');
+  const [lang, setLang] = useState<'gas' | 'python' | 'rust' | 'android'>('gas');
   const [copied, setCopied] = useState(false);
 
   const scriptCode = useMemo(() => {
@@ -44,6 +45,9 @@ export const ScriptExportView: React.FC<ScriptExportViewProps> = ({
     if (lang === 'python') {
       return generatePythonScript(templates, settings, meta);
     }
+    if (lang === 'rust') {
+      return generateRustScript(templates, settings, meta);
+    }
     return ANDROID_COMMANDS;
   }, [lang, templates, settings, meta]);
 
@@ -52,7 +56,9 @@ export const ScriptExportView: React.FC<ScriptExportViewProps> = ({
       ? 'Code.gs'
       : lang === 'python'
         ? 'report_bot.py'
-        : 'android-apk-commands.sh';
+        : lang === 'rust'
+          ? 'main.rs'
+          : 'android-apk-commands.sh';
 
   const handleCopy = async () => {
     try {
@@ -97,12 +103,16 @@ export const ScriptExportView: React.FC<ScriptExportViewProps> = ({
               <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
                 {lang === 'android'
                   ? 'Build Aplikasi Android Native (.APK) via Capacitor'
-                  : 'Backend Script Siap Pakai (Google Apps Script & Python)'}
+                  : lang === 'rust'
+                    ? 'Backend & CLI Rust (Cargo + Standalone main.rs)'
+                    : 'Backend Script Siap Pakai (Google Apps Script, Python & Rust)'}
               </h2>
               <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
                 {lang === 'android'
                   ? 'Proyek sudah dikonfigurasi dengan Capacitor Android (id.co.gdps.plm.cleaningbot) & GitHub Actions auto-build APK (non-PWA).'
-                  : 'Kode otomatis menyesuaikan format template terbaru & ID Spreadsheet Anda untuk validasi duplikat, generate 3 laporan, dan simpan ke Google Sheets.'}
+                  : lang === 'rust'
+                    ? 'Proyek Cargo lengkap tersedia di folder rust/ (CLI, validasi, format 3 laporan, penyimpanan draft JSON, Google Sheets bulanan, & HTTP API).'
+                    : 'Kode otomatis menyesuaikan format template terbaru & ID Spreadsheet Anda untuk validasi duplikat, generate 3 laporan, dan simpan ke Google Sheets.'}
               </p>
             </div>
           </div>
@@ -163,6 +173,17 @@ export const ScriptExportView: React.FC<ScriptExportViewProps> = ({
             </button>
             <button
               type="button"
+              onClick={() => setLang('rust')}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                lang === 'rust'
+                  ? 'bg-white dark:bg-[#1A2536] text-slate-900 dark:text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+              }`}
+            >
+              Rust (Cargo / main.rs)
+            </button>
+            <button
+              type="button"
               onClick={() => setLang('android')}
               className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
                 lang === 'android'
@@ -179,7 +200,9 @@ export const ScriptExportView: React.FC<ScriptExportViewProps> = ({
               ? 'Google Sheets → Extensions → Apps Script → Tempel ke Code.gs → Deploy Web App.'
               : lang === 'python'
                 ? 'Install: pip install gspread google-auth · Jalankan: python report_bot.py'
-                : 'Push ke GitHub → Actions → Build Android APK → Unduh app-debug.apk'}
+                : lang === 'rust'
+                  ? 'Cargo: cargo test && cargo run -- demo · Standalone: rustc -O main.rs && ./main'
+                  : 'Push ke GitHub → Actions → Build Android APK → Unduh app-debug.apk'}
           </p>
         </div>
 
