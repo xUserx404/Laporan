@@ -1,0 +1,52 @@
+name: Build Native Rust App (Windows / Linux / macOS)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'rust/**'
+      - '.github/workflows/build-rust-native.yml'
+
+jobs:
+  build-native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target_name: windows-x64-gui
+            features: '--features gui'
+            bin_name: gdps_plm_cleaning_bot.exe
+          - os: ubuntu-latest
+            target_name: linux-x64-native
+            features: ''
+            bin_name: gdps_plm_cleaning_bot
+          - os: macos-latest
+            target_name: macos-arm64-gui
+            features: '--features gui'
+            bin_name: gdps_plm_cleaning_bot
+
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: rust
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Run Rust unit & TUI tests
+        run: cargo test
+
+      - name: Build optimized native release binary
+        run: cargo build --release ${{ matrix.features }}
+
+      - name: Upload native Rust artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gdps-plm-rust-${{ matrix.target_name }}
+          path: rust/target/release/${{ matrix.bin_name }}
+          retention-days: 30

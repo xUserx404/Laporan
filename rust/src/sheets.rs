@@ -1,6 +1,7 @@
-use std::process::Command;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use ureq::Agent;
 
 use crate::models::{AircraftEntry, DailyReportMeta};
 use crate::templates::{get_monthly_sheet_name, resolve_target_sheet_name};
@@ -77,33 +78,34 @@ pub fn build_sheets_payload(
     }
 }
 
-/// Performs a live GET health check against a deployed Google Apps Script Web App (`/exec`).
+fn build_native_agent(timeout_secs: u64) -> Agent {
+    let config = Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(timeout_secs)))
+        .max_redirects(5)
+        .http_status_as_error(false)
+        .build();
+    Agent::new_with_config(config)
+}
+
+/// Performs a 100% pure-Rust native HTTPS GET health check against a deployed Google Apps Script Web App (`/exec`).
 pub fn test_apps_script_connection(web_app_url: &str) -> Result<String, String> {
     is_valid_apps_script_url(web_app_url)?;
     let url = web_app_url.trim();
     let separator = if url.contains('?') { '&' } else { '?' };
     let health_url = format!("{}{}ping=1", url, separator);
 
-    let output = Command::new("curl")
-        .args([
-            "-sS",
-            "-L",
-            "--max-time",
-            "15",
-            "-w",
-            "\nHTTP_STATUS:%{http_code}",
-            &health_url,
-        ])
-        .output()
-        .map_err(|e| format!("Gagal menjalankan curl untuk tes koneksi: {}", e))?;
+    let agent = build_native_agent(15);
+    let mut response = agent
+        .get(&health_url)
+        .call()
+        .map_err(|e| format!("Koneksi HTTPS native gagal: {}", e))?;
 
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("Koneksi gagal: {}", stderr.trim()));
-    }
+    let status_code = response.status().as_u16();
+    let body = response
+        .body_mut()
+        .read_to_string()
+        .map_err(|e| format!("Gagal membaca respons server: {}", e))?;
 
-    let raw = String::from_utf8_lossy(&output.stdout).to_string();
-    let (body, status_code) = split_curl_status(&raw);
     if status_code >= 400 {
         return Err(format!(
             "Apps Script mengembalikan HTTP {}. Pastikan 'Who has access' diset ke 'Anyone'.",
@@ -119,7 +121,7 @@ pub fn test_apps_script_connection(web_app_url: &str) -> Result<String, String> 
     Ok(body.trim().to_string())
 }
 
-/// Sends a daily log payload to Google Apps Script Web App (`POST` with `text/plain;charset=utf-8`).
+/// Sends a daily log payload over 100% pure-Rust native HTTPS POST (`text/plain;charset=utf-8`).
 pub fn append_daily_log_via_apps_script(
     web_app_url: &str,
     payload: &SheetsPayload,
@@ -128,32 +130,19 @@ pub fn append_daily_log_via_apps_script(
     let body_json = serde_json::to_string(payload)
         .map_err(|e| format!("Gagal serialisasi payload Sheets: {}", e))?;
 
-    let output = Command::new("curl")
-        .args([
-            "-sS",
-            "-L",
-            "--max-time",
-            "20",
-            "-X",
-            "POST",
-            "-H",
-            "Content-Type: text/plain;charset=utf-8",
-            "--data-raw",
-            &body_json,
-            "-w",
-            "\nHTTP_STATUS:%{http_code}",
-            web_app_url.trim(),
-        ])
-        .output()
-        .map_err(|e| format!("Gagal menjalankan curl untuk kirim data: {}", e))?;
+    let agent = build_native_agent(20);
+    let mut response = agent
+        .post(web_app_url.trim())
+        .header("Content-Type", "text/plain;charset=utf-8")
+        .send(body_json.as_str())
+        .map_err(|e| format!("Pengiriman HTTPS native ke Google Sheets gagal: {}", e))?;
 
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("Pengiriman ke Google Sheets gagal: {}", stderr.trim()));
-    }
+    let status_code = response.status().as_u16();
+    let body = response
+        .body_mut()
+        .read_to_string()
+        .map_err(|e| format!("Gagal membaca respons Apps Script: {}", e))?;
 
-    let raw = String::from_utf8_lossy(&output.stdout).to_string();
-    let (body, status_code) = split_curl_status(&raw);
     if status_code >= 400 {
         return Err(format!(
             "Google Apps Script error HTTP {}: {}",
@@ -174,13 +163,4 @@ pub fn append_daily_log_via_apps_script(
         rows_sent: payload.entries.len(),
         response_body: body.trim().to_string(),
     })
-}
-
-fn split_curl_status(raw: &str) -> (&str, u16) {
-    if let Some((body, tail)) = raw.rsplit_once("\nHTTP_STATUS:") {
-        let code = tail.trim().parse::<u16>().unwrap_or(0);
-        (body, code)
-    } else {
-        (raw, 200)
-    }
 }

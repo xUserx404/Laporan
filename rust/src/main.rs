@@ -14,6 +14,7 @@ use gdps_plm_cleaning_bot::templates::{
     build_daily_csv, format_cleaning_report, format_finish_report, format_indonesian_date,
     format_start_report, get_monthly_sheet_name,
 };
+use gdps_plm_cleaning_bot::tui::run_tui;
 use gdps_plm_cleaning_bot::validation::{format_cleaning_duration, validate_entries};
 
 /// Prints a line to stdout safely without panicking on Unix `BrokenPipe` (e.g. `| head`).
@@ -43,10 +44,12 @@ fn load_bundle_from_file(path: &str) -> Result<DailyReportBundle, String> {
 
 fn print_help() {
     out_line(
-        r#"GDPS PLM Aircraft Cleaning Report Bot (Rust Edition)
-=====================================================
+        r#"GDPS PLM Aircraft Cleaning Report Bot — 100% Native Rust Edition
+=================================================================
 Perintah yang tersedia:
-  demo                              Tampilkan contoh laporan lengkap 3 pesawat (Start, Finish, Cleaning, CSV)
+  ui                                Jalankan aplikasi interaktif Native TUI (CardView, Expand Detail, Scroll bebas saat Edit, Live Preview)
+  gui                               Jalankan aplikasi Native Desktop GUI (compile dengan: cargo run --features gui -- gui)
+  demo                              Tampilkan contoh laporan lengkap 3 pesawat (Start, Finish, Cleaning)
   validate <file.json>              Validasi daftar pesawat (cek error, duplikat, format waktu/registrasi)
   generate <file.json>              Generate semua Start Report, Finish Report, & Cleaning Report
   csv <file.json> [out.csv]         Export data laporan ke format CSV (stdout atau file)
@@ -55,8 +58,8 @@ Perintah yang tersedia:
   draft date <id> <YYYY-MM-DD>      Edit tanggal draft secara in-place
   draft archive <id>                Kunci draft sebagai arsip (read-only)
   draft delete <id>                 Hapus draft non-arsip
-  sheets test <web_app_url>         Tes koneksi GET ke Google Apps Script Web App (/exec)
-  sheets sync <web_app_url> <json>  Kirim laporan harian ke tab bulanan Google Sheets via Apps Script
+  sheets test <web_app_url>         Tes koneksi HTTPS native (rustls) ke Google Apps Script Web App (/exec)
+  sheets sync <web_app_url> <json>  Kirim laporan harian ke tab bulanan Google Sheets via HTTPS native
   serve [host:port]                 Jalankan HTTP JSON API lokal (default: 127.0.0.1:8085)
   help                              Tampilkan bantuan ini
 
@@ -72,7 +75,7 @@ fn run_demo() {
 
     out_line("============================================================");
     out_line(&format!(
-        "GDPS PLM AIRCRAFT CLEANING BOT (RUST) — {}",
+        "GDPS PLM AIRCRAFT CLEANING BOT (NATIVE RUST) — {}",
         format_indonesian_date(&bundle.meta.date_str)
     ));
     out_line(&format!(
@@ -120,14 +123,37 @@ fn run_demo() {
 fn run() -> Result<(), String> {
     let args: Vec<String> = env::args().skip(1).collect();
     if args.is_empty() {
-        print_help();
-        return Ok(());
+        #[cfg(feature = "gui")]
+        {
+            let store = LocalStore::new(default_data_dir())?;
+            return gdps_plm_cleaning_bot::gui::run_gui(store);
+        }
+        #[cfg(not(feature = "gui"))]
+        {
+            print_help();
+            return Ok(());
+        }
     }
 
     match args[0].as_str() {
         "help" | "-h" | "--help" => {
             print_help();
             Ok(())
+        }
+        "ui" | "tui" => {
+            let store = LocalStore::new(default_data_dir())?;
+            run_tui(store)
+        }
+        "gui" => {
+            #[cfg(feature = "gui")]
+            {
+                let store = LocalStore::new(default_data_dir())?;
+                gdps_plm_cleaning_bot::gui::run_gui(store)
+            }
+            #[cfg(not(feature = "gui"))]
+            {
+                Err("Mode GUI memerlukan kompilasi dengan fitur '--features gui' (contoh: cargo run --features gui -- gui). Untuk terminal interaktif langsung, jalankan: ui".to_string())
+            }
         }
         "demo" => {
             run_demo();
@@ -266,7 +292,7 @@ fn run() -> Result<(), String> {
                         .get(2)
                         .ok_or("Gunakan: sheets test <web_app_url>")?;
                     let resp = test_apps_script_connection(url)?;
-                    out_line(&format!("Koneksi berhasil: {}", resp));
+                    out_line(&format!("Koneksi HTTPS native berhasil: {}", resp));
                     Ok(())
                 }
                 "sync" => {
@@ -299,7 +325,7 @@ fn run() -> Result<(), String> {
             let store = LocalStore::new(default_data_dir())?;
             let server = ApiServer::bind(addr, store)?;
             out_line(&format!(
-                "GDPS PLM Cleaning Bot (Rust API) berjalan di http://{}",
+                "GDPS PLM Cleaning Bot (Native Rust API) berjalan di http://{}",
                 server.local_addr()?
             ));
             server.run_forever()
