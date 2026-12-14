@@ -133,28 +133,25 @@ export const AircraftTable: React.FC<AircraftTableProps> = ({
     return map;
   }, [entries]);
 
-  // Auto-scroll RecyclerView when a new aircraft card is added
+  // Auto-scroll ONLY when a brand-new aircraft card is added (never during edits/typing)
+  const filteredEntriesRef = useRef(filteredEntries);
+  filteredEntriesRef.current = filteredEntries;
+
   useEffect(() => {
-    if (entries.length > prevEntriesLengthRef.current && filteredEntries.length > 0) {
+    const prevLen = prevEntriesLengthRef.current;
+    prevEntriesLengthRef.current = entries.length;
+    if (entries.length > prevLen && entries.length > 0) {
       const lastEntry = entries[entries.length - 1];
-      const idx = filteredEntries.findIndex((e) => e.id === lastEntry.id);
+      const idx = filteredEntriesRef.current.findIndex(
+        (e) => e.id === lastEntry.id
+      );
       if (idx >= 0) {
         window.setTimeout(() => {
           recyclerRef.current?.scrollToIndex(idx, 'smooth');
-        }, 40);
+        }, 60);
       }
     }
-    prevEntriesLengthRef.current = entries.length;
-  }, [entries, filteredEntries]);
-
-  // Auto-scroll RecyclerView when selectedEntryId enters edit mode (e.g. ReminderBanner jump)
-  useEffect(() => {
-    if (!selectedEntryId || !editingEntryIds.has(selectedEntryId)) return;
-    const idx = filteredEntries.findIndex((e) => e.id === selectedEntryId);
-    if (idx >= 0) {
-      recyclerRef.current?.scrollToIndex(idx, 'smooth');
-    }
-  }, [selectedEntryId, editingEntryIds, filteredEntries]);
+  }, [entries.length]);
 
   const toggleExpandDetail = useCallback((id: string) => {
     setExpandedDetailIds((prev) => {
@@ -1011,9 +1008,8 @@ export const AircraftTable: React.FC<AircraftTableProps> = ({
             estimatedItemHeight={106}
             gap={12}
             overscan={4}
-            recycleThreshold={10}
+            recycleThreshold={14}
             pinnedKeys={pinnedKeys}
-            maxHeightClassName="max-h-[72vh]"
             paddingClassName="p-3 sm:p-4"
             ariaLabel="Daftar kartu pengerjaan pesawat"
             emptyState={

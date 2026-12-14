@@ -20,12 +20,13 @@ interface RecyclerViewProps<T> {
   estimatedItemHeight?: number;
   gap?: number;
   overscan?: number;
-  maxHeightClassName?: string;
   paddingClassName?: string;
-  /** Keep specific item keys mounted even if outside viewport (e.g. active jump target) */
+  /** Keep specific item keys mounted even if outside viewport (e.g. active editing card) */
   pinnedKeys?: string[];
   /** Number of items above which DOM recycling/windowing activates */
   recycleThreshold?: number;
+  /** Sticky header offset in px used when programmatically scrolling to an index */
+  scrollOffsetTop?: number;
   emptyState?: React.ReactNode;
   ariaLabel?: string;
 }
@@ -71,6 +72,11 @@ const MeasuredSlot: React.FC<MeasuredSlotProps> = ({
   );
 };
 
+/**
+ * Window-scrolling virtualized RecyclerView.
+ * Uses native document/window scrolling (no nested scroll container or overscroll trap)
+ * so tall expanded/editable CardViews scroll smoothly up & down on desktop, mobile, and Android WebView.
+ */
 function RecyclerViewInner<T>(
   {
     items,
@@ -79,10 +85,10 @@ function RecyclerViewInner<T>(
     estimatedItemHeight = 112,
     gap = 12,
     overscan = 4,
-    maxHeightClassName = 'max-h-[70vh]',
     paddingClassName = 'p-3 sm:p-4',
     pinnedKeys = [],
     recycleThreshold = 12,
+    scrollOffsetTop = 76,
     emptyState = null,
     ariaLabel = 'Daftar gulir',
   }: RecyclerViewProps<T>,
@@ -91,8 +97,13 @@ function RecyclerViewInner<T>(
   const containerRef = useRef<HTMLDivElement | null>(null);
   const heightsRef = useRef<Map<string, number>>(new Map());
   const [measureVersion, setMeasureVersion] = useState(0);
-  const [scrollTop, setScrollTop] = useState(0);
-  const [viewportHeight, setViewportHeight] = useState(560);
+  const [relativeScrollTop, setRelativeScrollTop] = useState(0);
+  const [showScrollTop, setShowScrollTop] = useState(false);
+  const [viewportHeight, setViewportHeight] = useState(() =>
+    typeof window !== 'undefined' ? window.innerHeight : 720
+  );
+
+  const shouldRecycle = items.length > recycleThreshold;
 
   const handleMeasure = useCallback((key: string, height: number) => {
     const prev = heightsRef.current.get(key);
@@ -117,21 +128,47 @@ function RecyclerViewInner<T>(
     }
   }, [items, getItemKey]);
 
-  // Track viewport height dynamically
+  // Track window scroll position relative to the RecyclerView container
   useEffect(() => {
-    const node = containerRef.current;
-    if (!node) return;
-    const updateViewport = () => {
-      if (node.clientHeight > 0) {
-        setViewportHeight(node.clientHeight);
+    if (typeof window === 'undefined') return;
+
+    let rafId: number | null = null;
+    const syncScroll = () => {
+      rafId = null;
+      const node = containerRef.current;
+      if (!node) return;
+      const rect = node.getBoundingClientRect();
+      const nextRelativeTop = Math.max(0, -rect.top);
+      const nextShowTop = nextRelativeTop > 420;
+      setShowScrollTop((prev) => (prev !== nextShowTop ? nextShowTop : prev));
+
+      if (shouldRecycle) {
+        setRelativeScrollTop((prev) =>
+          Math.abs(prev - nextRelativeTop) >= 8 ? nextRelativeTop : prev
+        );
+        setViewportHeight((prev) =>
+          prev !== window.innerHeight ? window.innerHeight : prev
+        );
       }
     };
-    updateViewport();
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(updateViewport);
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [items.length]);
+
+    const onScrollOrResize = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(syncScroll);
+    };
+
+    syncScroll();
+    window.addEventListener('scroll', onScrollOrResize, { passive: true });
+    window.addEventListener('resize', onScrollOrResize, { passive: true });
+
+    return () => {
+      window.removeEventListener('scroll', onScrollOrResize);
+      window.removeEventListener('resize', onScrollOrResize);
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
+    };
+  }, [items.length, shouldRecycle]);
 
   // Compute cumulative layout offsets for dynamic-height recycling
   const layout = useMemo(() => {
@@ -155,8 +192,6 @@ function RecyclerViewInner<T>(
     };
   }, [items, getItemKey, estimatedItemHeight, gap, measureVersion]);
 
-  const shouldRecycle = items.length > recycleThreshold;
-
   const visibleRange = useMemo(() => {
     if (!shouldRecycle || items.length === 0) {
       return { start: 0, end: items.length - 1 };
@@ -170,7 +205,7 @@ function RecyclerViewInner<T>(
     let startIdx = 0;
     while (low <= high) {
       const mid = (low + high) >> 1;
-      if (offsets[mid] + sizes[mid] >= scrollTop) {
+      if (offsets[mid] + sizes[mid] >= relativeScrollTop) {
         startIdx = mid;
         high = mid - 1;
       } else {
@@ -178,7 +213,7 @@ function RecyclerViewInner<T>(
       }
     }
 
-    const viewportBottom = scrollTop + viewportHeight;
+    const viewportBottom = relativeScrollTop + viewportHeight;
     let endIdx = startIdx;
     while (endIdx < items.length - 1 && offsets[endIdx] <= viewportBottom) {
       endIdx += 1;
@@ -188,7 +223,14 @@ function RecyclerViewInner<T>(
       start: Math.max(0, startIdx - overscan),
       end: Math.min(items.length - 1, endIdx + overscan),
     };
-  }, [shouldRecycle, items.length, layout, scrollTop, viewportHeight, overscan]);
+  }, [
+    shouldRecycle,
+    items.length,
+    layout,
+    relativeScrollTop,
+    viewportHeight,
+    overscan,
+  ]);
 
   const indicesToRender = useMemo(() => {
     if (items.length === 0) return [];
@@ -213,28 +255,51 @@ function RecyclerViewInner<T>(
     return Array.from(indexSet).sort((a, b) => a - b);
   }, [items, shouldRecycle, visibleRange, pinnedKeys, getItemKey]);
 
+  const scrollToListTop = useCallback(
+    (behavior: ScrollBehavior = 'smooth') => {
+      const node = containerRef.current;
+      if (!node || typeof window === 'undefined') return;
+      const containerDocTop = node.getBoundingClientRect().top + window.scrollY;
+      window.scrollTo({
+        top: Math.max(0, containerDocTop - scrollOffsetTop),
+        behavior,
+      });
+    },
+    [scrollOffsetTop]
+  );
+
   useImperativeHandle(
     ref,
     () => ({
       scrollToIndex: (index: number, behavior: ScrollBehavior = 'smooth') => {
         const node = containerRef.current;
-        if (!node || index < 0 || index >= items.length) return;
-        const top = layout.offsets[index] ?? 0;
-        node.scrollTo({
-          top: Math.max(0, top - 12),
+        if (!node || typeof window === 'undefined' || index < 0 || index >= items.length) {
+          return;
+        }
+        const key = getItemKey(items[index], index);
+        const mountedEl = node.querySelector<HTMLElement>(
+          `[data-recycler-key="${CSS.escape(key)}"]`
+        );
+        if (mountedEl) {
+          const rect = mountedEl.getBoundingClientRect();
+          const targetTop = rect.top + window.scrollY - scrollOffsetTop;
+          window.scrollTo({
+            top: Math.max(0, targetTop),
+            behavior,
+          });
+          return;
+        }
+        const containerDocTop = node.getBoundingClientRect().top + window.scrollY;
+        const offset = layout.offsets[index] ?? 0;
+        window.scrollTo({
+          top: Math.max(0, containerDocTop + offset - scrollOffsetTop),
           behavior,
         });
       },
-      scrollToTop: (behavior: ScrollBehavior = 'smooth') => {
-        containerRef.current?.scrollTo({ top: 0, behavior });
-      },
+      scrollToTop: scrollToListTop,
     }),
-    [items.length, layout.offsets]
+    [items, getItemKey, layout.offsets, scrollOffsetTop, scrollToListTop]
   );
-
-  const handleScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
-    setScrollTop(e.currentTarget.scrollTop);
-  }, []);
 
   if (items.length === 0) {
     return <>{emptyState}</>;
@@ -248,17 +313,13 @@ function RecyclerViewInner<T>(
     ? Math.max(0, layout.totalHeight - bottomOffset)
     : 0;
 
-  const showScrollTop = scrollTop > 280;
-
   return (
-    <div className="relative">
+    <div className="relative touch-pan-y">
       <div
         ref={containerRef}
         role="list"
         aria-label={ariaLabel}
-        onScroll={handleScroll}
-        className={`overflow-y-auto overscroll-contain scroll-smooth ${maxHeightClassName} ${paddingClassName}`}
-        style={{ WebkitOverflowScrolling: 'touch' }}
+        className={paddingClassName}
       >
         {indicesToRender.map((idx, pos) => {
           const item = items[idx];
@@ -294,15 +355,13 @@ function RecyclerViewInner<T>(
         )}
       </div>
 
-      {/* Subtle scroll-to-top affordance for long lists */}
+      {/* Subtle scroll-to-top button when scrolled far down a long list */}
       {showScrollTop && (
         <button
           type="button"
-          onClick={() =>
-            containerRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
-          }
+          onClick={() => scrollToListTop('smooth')}
           aria-label="Kembali ke atas daftar"
-          className="absolute bottom-3 right-4 z-10 inline-flex h-11 w-11 items-center justify-center rounded-full border border-slate-300 dark:border-slate-700 bg-white/95 dark:bg-[#162030]/95 text-slate-700 dark:text-slate-200 shadow-md backdrop-blur-sm hover:bg-slate-100 dark:hover:bg-[#1E2B3E] transition-transform active:scale-95 cursor-pointer"
+          className="fixed bottom-5 right-5 z-20 inline-flex h-11 w-11 items-center justify-center rounded-full border border-slate-300 dark:border-slate-700 bg-white/95 dark:bg-[#162030]/95 text-slate-700 dark:text-slate-200 shadow-lg backdrop-blur-sm hover:bg-slate-100 dark:hover:bg-[#1E2B3E] transition-transform active:scale-95 cursor-pointer"
         >
           <ArrowUp className="h-4 w-4" />
         </button>
